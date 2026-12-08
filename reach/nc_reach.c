@@ -48,8 +48,9 @@ nc_reach_session(struct nc_reach *s, const struct nc_addr *me,
     uint64_t h;
     int c, i;
 
-    if (me->len == 0 || peer->len == 0)
-        return NC_REACH_ERR;
+    if (me->len == 0 || peer->len == 0 ||
+        me->len > NC_ADDR_MAX || peer->len > NC_ADDR_MAX)
+        return NC_REACH_ERR;        /* a len past a[] would over-read the hash */
     c = addr_cmp(me, peer);
     if (c == 0)
         return NC_REACH_ERR;        /* identical: both would pick one role */

@@ -513,7 +513,6 @@ main(int argc, char **argv)
     struct auth_link_cfg cfg;
     struct auth_link_cb cb;
     struct nc_addr peer;
-    const char *env_user = getenv("USER");
     int port = 9000;
     int fd, rc = 0;
 
@@ -521,7 +520,9 @@ main(int argc, char **argv)
     c.host = "127.0.0.1";
     c.known_hosts = "known_hosts";
     c.keyfile = "id_netchan";
-    c.user = env_user ? env_user : "player";
+    /* A neutral default rather than the OS login name, which would put the
+     * local username on the wire for anyone who did not pass --user. */
+    c.user = "player";
     c.use_key = 1;
     c.interactive = isatty(STDIN_FILENO);
 

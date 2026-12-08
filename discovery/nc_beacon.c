@@ -105,12 +105,18 @@ nc_beacon_build(void *out, size_t outlen, const struct nc_beacon *b)
     if (pos >= 0 && b->instance)
         pos = ms_write_tag_u32(o, pos, cap, F_INSTANCE, b->instance);
 
+    /* An over-long name is a caller error, not something to paper over by
+     * announcing a beacon with the name quietly dropped. */
     n = bounded_len(b->name, sizeof(b->name));
-    if (pos >= 0 && n > 0 && n <= NC_BEACON_MAX_NAME)
+    if (n > NC_BEACON_MAX_NAME)
+        return NC_BEACON_ERR;
+    if (pos >= 0 && n > 0)
         pos = ms_write_tag_bytes(o, pos, cap, F_NAME, b->name, (uint16_t)n);
 
     n = bounded_len(b->contact, sizeof(b->contact));
-    if (pos >= 0 && n > 0 && n <= NC_BEACON_MAX_CONTACT)
+    if (n > NC_BEACON_MAX_CONTACT)
+        return NC_BEACON_ERR;
+    if (pos >= 0 && n > 0)
         pos = ms_write_tag_bytes(o, pos, cap, F_CONTACT, b->contact,
                                  (uint16_t)n);
 

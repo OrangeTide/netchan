@@ -333,11 +333,29 @@ struct seen {
     int      used;
 };
 
+/* A beacon name comes from the LAN. Copy it with control bytes and anything
+ * non-ASCII replaced, so a hostile name cannot drive the terminal with escape
+ * sequences. */
+static void
+safe_name(char *out, size_t cap, const char *in)
+{
+    size_t i;
+
+    for (i = 0; i + 1 < cap && in[i]; i++) {
+        unsigned char c = (unsigned char)in[i];
+        out[i] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+    }
+    out[i] = '\0';
+}
+
 static void
 show(const struct nc_beacon *b, const struct sockaddr_in *from, const char *why)
 {
+    char name[sizeof(b->name)];
+
+    safe_name(name, sizeof(name), b->name);
     printf("%-8s %-24s %s:%u  %u/%u  v%u.%u  %s%s%s\n",
-           why, b->name[0] ? b->name : "(unnamed)",
+           why, name[0] ? name : "(unnamed)",
            inet_ntoa(from->sin_addr), b->port,
            b->players, b->capacity, b->major, b->minor,
            (b->flags & NC_BEACON_F_CREDENTIALS) ? "login" : "open",

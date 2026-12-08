@@ -223,6 +223,8 @@ client_feed(struct nc_auth *a, const uint8_t *msg, size_t len)
         return NC_AUTH_OK;
 
     case MSG_OK:
+        if (len != 1)                   /* a bare type byte, like its siblings */
+            return NC_AUTH_ERR;
         a->state = NC_AUTH_STATE_OK;
         return NC_AUTH_OK;
 

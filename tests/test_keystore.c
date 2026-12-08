@@ -98,6 +98,12 @@ main(void)
           ks_keyfile_load(keyf, NULL, sk, loaded_pk) == 0 &&
           crypto_verify32(loaded_pk, pk) == 0);
 
+    /* Generate refuses to clobber an existing key; rotation is an explicit
+     * removal first. */
+    check("generate refuses to overwrite an existing key",
+          ks_keyfile_generate(keyf, "open sesame", pk) != 0);
+    unlink(keyf);
+
     /* Key file, passphrase protected. A wrong passphrase must be reported
      * as such, not as a corrupt file, which is what the AEAD tag buys. */
     check("encrypted key file writes",
@@ -138,6 +144,12 @@ main(void)
           !ks_check_password(pwf, "mallory", "correct horse"));
     check("enrolment is visible", ks_user_exists(pwf, "alice"));
     check("an unknown account is not", !ks_user_exists(pwf, "mallory"));
+    /* A name carrying a newline must be refused, or it would forge a second
+     * record in the line-oriented file. */
+    check("a name with a newline is refused",
+          ks_passwd_add(pwf, "mallory\nadmin", "x") != 0);
+    check("the smuggled second name did not appear",
+          !ks_user_exists(pwf, "admin"));
 
     unlink(known);
     unlink(keyf);

@@ -87,6 +87,9 @@ bool ks_user_exists(const char *path, const char *user);
  * XChaCha20-Poly1305 under a key stretched from the passphrase by Argon2id,
  * which is why unlocking it later costs a moment of CPU and nothing on the
  * network.
+ *
+ * Refuses to overwrite an existing file and returns KS_ERR, so a stray run
+ * cannot destroy an identity key; remove the old file deliberately to rotate.
  */
 int ks_keyfile_generate(const char *path, const char *passphrase,
                         uint8_t pk_out[32]);

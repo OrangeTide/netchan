@@ -267,6 +267,16 @@ unpack(struct arena *ar, const uint8_t *src, size_t len)
         pos += 2;
         if (pos + slen > len)
             return NC_AUTH_ERR;
+        /* No single record (a field name, label, option, or a submitted
+         * answer) is documented above NC_FORM_MAX_VALUE; enforce that ceiling
+         * on decode so an oversized value cannot reach the application. */
+        if (slen > NC_FORM_MAX_VALUE)
+            return NC_AUTH_ERR;
+        /* The records are read back as C strings (see next_str), so an embedded
+         * NUL would split one record into two for the reader: a parse
+         * differential. Reject it rather than store it. */
+        if (memchr(src + pos, 0, slen))
+            return NC_AUTH_ERR;
         if (!arena_str(ar, src + pos, slen))
             return NC_AUTH_ERR;
         pos += slen;

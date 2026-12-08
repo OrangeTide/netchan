@@ -151,7 +151,11 @@ open_private(const char *path, const char *mode, int flags)
     return f;
 }
 
-static void
+/* Returns 0, or -1 if the work area could not be allocated. On failure out is
+ * zeroed and the caller must abort the operation rather than use it: sealing or
+ * verifying under an all-zero key is worse than refusing, because the key is
+ * then a known constant. */
+static int
 stretch(uint8_t out[32], const char *passphrase, const uint8_t salt[KS_SALT_LEN])
 {
     crypto_argon2_config config;
@@ -170,13 +174,31 @@ stretch(uint8_t out[32], const char *passphrase, const uint8_t salt[KS_SALT_LEN]
 
     work = malloc((size_t)KS_ARGON_BLOCKS * 1024);
     if (!work) {
-        /* Failing closed beats deriving a guessable key. */
         memset(out, 0, 32);
-        return;
+        return KS_ERR;
     }
     crypto_argon2(out, 32, work, config, inputs, crypto_argon2_no_extras);
     crypto_wipe(work, (size_t)KS_ARGON_BLOCKS * 1024);
     free(work);
+    return 0;
+}
+
+/* A name written into a line-oriented store must not carry a record or field
+ * separator, or it could forge a second entry. Reject control characters,
+ * space, and DEL; require at least one character. */
+static int
+name_is_safe(const char *s)
+{
+    size_t i;
+
+    if (!s || s[0] == '\0')
+        return 0;
+    for (i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c == 0x7f || c == ' ')
+            return 0;
+    }
+    return 1;
 }
 
 /****************************************************************
@@ -220,13 +242,20 @@ int
 ks_known_host_add(const char *path, const char *host, const uint8_t pk[32])
 {
     char hex[65];
-    FILE *f = open_private(path, "a", O_WRONLY | O_CREAT | O_APPEND);
+    FILE *f;
 
+    if (!name_is_safe(host))
+        return KS_ERR;
+    f = open_private(path, "a", O_WRONLY | O_CREAT | O_APPEND);
     if (!f)
         return KS_ERR;
     ks_hex_encode(hex, pk, 32);
     fprintf(f, "%s %s\n", host, hex);
-    fclose(f);
+    {
+        int werr = ferror(f);           /* read before fclose invalidates f */
+        if (fclose(f) != 0 || werr)
+            return KS_ERR;
+    }
     return KS_OK;
 }
 
@@ -254,7 +283,12 @@ ks_host_key(const char *path, uint8_t sk[32])
         return KS_ERR;
     ks_hex_encode(hex, sk, 32);
     fprintf(f, "%s\n", hex);
-    fclose(f);
+    crypto_wipe(hex, sizeof(hex));      /* hex held the secret key */
+    {
+        int werr = ferror(f);
+        if (fclose(f) != 0 || werr)
+            return KS_ERR;
+    }
     return KS_OK;
 }
 
@@ -343,8 +377,7 @@ ks_check_password(const char *path, const char *user, const char *password)
      * make an unknown name answer far faster than a known one, which is a
      * free account-enumeration oracle over an otherwise perfect channel.
      */
-    stretch(got, password, salt);
-    if (have_entry)
+    if (stretch(got, password, salt) == 0 && have_entry)
         ok = crypto_verify32(got, want) == 0;
 
     crypto_wipe(got, sizeof(got));
@@ -358,10 +391,14 @@ ks_passwd_add(const char *path, const char *user, const char *password)
     uint8_t salt[KS_SALT_LEN], hash[32];
     char salt_hex[KS_SALT_LEN * 2 + 1], hash_hex[65];
     FILE *f;
+    int werr;
 
+    if (!name_is_safe(user))
+        return KS_ERR;
     if (ks_random(salt, sizeof(salt)) != 0)
         return KS_ERR;
-    stretch(hash, password, salt);
+    if (stretch(hash, password, salt) != 0)
+        return KS_ERR;
 
     f = open_private(path, "a", O_WRONLY | O_CREAT | O_APPEND);
     if (!f) {
@@ -371,8 +408,10 @@ ks_passwd_add(const char *path, const char *user, const char *password)
     ks_hex_encode(salt_hex, salt, sizeof(salt));
     ks_hex_encode(hash_hex, hash, sizeof(hash));
     fprintf(f, "%s %s %s\n", user, salt_hex, hash_hex);
-    fclose(f);
     crypto_wipe(hash, sizeof(hash));
+    werr = ferror(f);
+    if (fclose(f) != 0 || werr)
+        return KS_ERR;
     return KS_OK;
 }
 
@@ -393,7 +432,10 @@ ks_keyfile_generate(const char *path, const char *passphrase, uint8_t pk_out[32]
         return KS_ERR;
     crypto_eddsa_key_pair(sk, pk, seed);   /* wipes seed */
 
-    f = open_private(path, "w", O_WRONLY | O_CREAT | O_TRUNC);
+    /* O_EXCL, not O_TRUNC: refuse to clobber an existing identity key rather
+     * than silently replace it. The caller removes the old file deliberately
+     * if it means to rotate. */
+    f = open_private(path, "w", O_WRONLY | O_CREAT | O_EXCL);
     if (!f) {
         crypto_wipe(sk, sizeof(sk));
         return KS_ERR;
@@ -406,12 +448,13 @@ ks_keyfile_generate(const char *path, const char *passphrase, uint8_t pk_out[32]
     if (encrypted) {
         uint8_t nonce[24];
 
-        if (ks_random(salt, sizeof(salt)) != 0) {
+        if (ks_random(salt, sizeof(salt)) != 0 ||
+            stretch(key, passphrase, salt) != 0) {
             fclose(f);
+            unlink(path);
             crypto_wipe(sk, sizeof(sk));
             return KS_ERR;
         }
-        stretch(key, passphrase, salt);
         /* The salt is fresh per file and the key is used once, so a fixed
          * all-zero nonce is safe here and one less thing to store. */
         memset(nonce, 0, sizeof(nonce));
@@ -429,10 +472,17 @@ ks_keyfile_generate(const char *path, const char *passphrase, uint8_t pk_out[32]
         fprintf(f, "sk %s\n", hex);
     }
 
-    fclose(f);
+    crypto_wipe(hex, sizeof(hex));      /* hex held the secret key material */
+    crypto_wipe(sk, sizeof(sk));
+    {
+        int werr = ferror(f);
+        if (fclose(f) != 0 || werr) {
+            unlink(path);               /* do not leave a half-written key */
+            return KS_ERR;
+        }
+    }
     if (pk_out)
         memcpy(pk_out, pk, 32);
-    crypto_wipe(sk, sizeof(sk));
     return KS_OK;
 }
 
@@ -498,8 +548,20 @@ ks_keyfile_load(const char *path, const char *passphrase,
                      salt_hex, sizeof(salt_hex), pk) != 0)
         return KS_ERR;
 
-    if (strcmp(kdf, "none") == 0)
-        return ks_hex_decode(sk, 64, sk_hex) == 0 ? 0 : -1;
+    if (strcmp(kdf, "none") == 0) {
+        int bad = ks_hex_decode(sk, 64, sk_hex) != 0;
+        crypto_wipe(sk_hex, sizeof(sk_hex));   /* held the secret key */
+        if (bad)
+            return KS_ERR;
+        /* An Ed25519 secret key carries its public key in its last 32 bytes;
+         * reject a file whose stated pk does not match, which would otherwise
+         * sign under one identity and advertise another. */
+        if (crypto_verify32(pk, sk + 32) != 0) {
+            crypto_wipe(sk, 64);
+            return KS_ERR;
+        }
+        return 0;
+    }
 
     if (strcmp(kdf, "argon2id") != 0 ||
         ks_hex_decode(salt, sizeof(salt), salt_hex) != 0 ||
@@ -509,7 +571,8 @@ ks_keyfile_load(const char *path, const char *passphrase,
     if (!passphrase)
         return -2;
 
-    stretch(key, passphrase, salt);
+    if (stretch(key, passphrase, salt) != 0)
+        return KS_ERR;
     memset(nonce, 0, sizeof(nonce));
     /* A wrong passphrase yields a wrong key, and the Poly1305 tag is what
      * turns that into a clean "bad passphrase" instead of 64 bytes of
