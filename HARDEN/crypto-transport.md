@@ -201,3 +201,31 @@
   - H-002 key-derivation step for the attacker.
   - H-003 (poisoning), H-004 (ready timing), H-005 (32-bit shift, needs a 32-bit build), H-006, H-007, H-008, H-009, H-010, H-011, H-012.
 - Harness-reproducible next: H-003 (two HELLOs against a responder), H-004 (ready after HELLO only), H-005 (32-bit build or -fsanitize=undefined on -m32), H-006 and H-007 (crafted frames), H-010 (sockaddr pack comparison), H-012 (same seed twice).
+
+## Round 2 phase 4 (at c8530ec)
+
+Four crypto decorator rows are resolved; one is accepted.
+
+- H-018 (ledger H-018, FIXED c8530ec): derive_session now rejects a low-order
+  peer static key. After the role-based DH block it checks the DH computed from
+  the peer's static key (dh_is for the initiator, dh_si for the responder) and
+  sets NC_CRYPTO_ERR if it is the all-zero value, mirroring the dh_ee check. A
+  u=1 HELLO no longer derives a session. Harness h_crypto_handshake.c, verified
+  discriminating against the pre-fix acceptance.
+- H-020 (ledger H-020, FIXED c8530ec): ready is left as "keys derived" (the
+  contract the header always stated), and a separate nc_crypto_peer_confirmed is
+  added, set the first time a DATA from the peer opens under the session keys.
+  The header now says plainly that ready is not proof the peer holds the keys
+  and that an application needing that proof must gate on peer_confirmed.
+- H-024 (ledger H-024, FIXED c8530ec): nc_crypto_destroy wipes the whole struct,
+  and eph_sk is wiped right after derive_session since it is never used again.
+- H-027 (ledger H-027, FIXED c8530ec): nc_crypto_handshake_packet refuses to
+  emit an all-zero ephemeral public, so a failed init whose return the caller
+  ignored fails closed on the sending side as well as the receiving side.
+- H-028 (ledger H-028, ACCEPTED): a reused eph_sk_seed cannot be detected by a
+  single-session struct that keeps no cross-session state. The caller contract
+  that a seed must never be reused is documented in the header; a detector would
+  belong in a test helper, not the library.
+
+Still open in this surface: H-019 (responder poisoned by a first spoofed HELLO,
+and a verify rejection latches the session dead), which is the owner's decision.

@@ -1,39 +1,39 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-071421
-ledger-hash: 5ce7f
+stamp: 20261208-072454
+ledger-hash: 5f591
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-071421.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-072454.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **0 open BLOCK**, **3 open HOLD**, 1 open opportunities, 32 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **2 open HOLD**, 0 open opportunities, 36 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
 
-- **HOLD H-018** (crypto): A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it  
-  where: `crypto/nc_crypto.c:169;crypto/nc_crypto.c:343`; writers: -
 - **HOLD H-019** (crypto): On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover  
   where: `crypto/nc_crypto.c:376;crypto/nc_crypto.c:351`; writers: -
 - **HOLD H-029** (server): A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently  
   where: `server/nc_server.c:403;src/netchan.c:808`; writers: -
-- **OPP H-028** (crypto): Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse  
-  where: `crypto/nc_crypto.c:226`; writers: -
 
 ### Since the archived report
 
-- H-004 HOLD FIXED (was HOLD OPEN)
+- H-018 HOLD FIXED (was HOLD OPEN)
+- H-020 WARN FIXED (was WARN OPEN)
+- H-024 NOTE FIXED (was NOTE OPEN)
+- H-027 NOTE FIXED (was NOTE OPEN)
+- H-028 OPP ACCEPTED (was OPP OPEN)
 
 ## Counts
 
 | sev | OPEN | FIXED | ACCEPTED | RETIRED | all |
 |---|---|---|---|---|---|
 | BLOCK | 0 | 4 | 0 | 0 | 4 |
-| HOLD | 3 | 3 | 0 | 0 | 6 |
-| WARN | 12 | 12 | 0 | 0 | 24 |
-| NOTE | 11 | 12 | 4 | 0 | 27 |
-| OPP | 1 | 1 | 0 | 0 | 2 |
+| HOLD | 2 | 4 | 0 | 0 | 6 |
+| WARN | 11 | 13 | 0 | 0 | 24 |
+| NOTE | 9 | 14 | 4 | 0 | 27 |
+| OPP | 0 | 1 | 1 | 0 | 2 |
 | all | | | | | 63 |
 
 ## Every finding, one line
@@ -55,17 +55,17 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-015 NOTE FIXED [core]: CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role (`src/netchan.c:1047`)
 - H-016 NOTE FIXED [core]: STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE (`src/netchan.c:2127;src/netchan.c:2268`)
 - H-017 BLOCK FIXED [transport]: A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer (`transport/nc_ws.c:303`)
-- H-018 HOLD OPEN [crypto]: A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it (`crypto/nc_crypto.c:169;crypto/nc_crypto.c:343`)
+- H-018 HOLD FIXED [crypto]: A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it (`crypto/nc_crypto.c:188`)
 - H-019 HOLD OPEN [crypto]: On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover (`crypto/nc_crypto.c:376;crypto/nc_crypto.c:351`)
-- H-020 WARN OPEN [crypto]: The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready (`crypto/nc_crypto.c:209;crypto/nc_crypto.c:269`)
+- H-020 WARN FIXED [crypto]: The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready (`crypto/nc_crypto.c:405;crypto/nc_crypto.h:146`)
 - H-021 WARN OPEN [transport]: nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap (`transport/nc_ws.c:328`)
 - H-022 WARN OPEN [transport]: The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules (`transport/nc_ws.c:287;transport/nc_ws.c:301`)
 - H-023 WARN OPEN [transport]: Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body (`transport/nc_ws.c:303`)
-- H-024 NOTE OPEN [crypto]: eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory (`crypto/nc_crypto.c:212;crypto/nc_crypto.h:91`)
+- H-024 NOTE FIXED [crypto]: eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory (`crypto/nc_crypto.c:280;crypto/nc_crypto.c:209`)
 - H-025 NOTE ACCEPTED [crypto]: A NULL cfg yields an unauthenticated NN session; accepted because it is the documented behaviour of an optional, caller-selected mode (`crypto/nc_crypto.c:221`)
 - H-026 NOTE OPEN [transport]: An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped (`transport/nc_udp.c:27;transport/nc_udp.c:55`)
-- H-027 NOTE OPEN [crypto]: If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open (`crypto/nc_crypto.c:226;crypto/nc_crypto.c:171`)
-- H-028 OPP OPEN [crypto]: Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse (`crypto/nc_crypto.c:226`)
+- H-027 NOTE FIXED [crypto]: If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open (`crypto/nc_crypto.c:261;crypto/nc_crypto.c:171`)
+- H-028 OPP ACCEPTED [crypto]: Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse (`crypto/nc_crypto.c:226;crypto/nc_crypto.h:60`)
 - H-029 HOLD OPEN [server]: A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently (`server/nc_server.c:403;src/netchan.c:808`)
 - H-030 WARN OPEN [server]: Cookie validity is counted in rotation calls, not elapsed time, so an idle server with no intervening service call accepts a cookie minted many intervals earlier (`server/nc_server.c:212;server/nc_server.c:369`)
 - H-031 WARN OPEN [server]: Cookie rotation fails open: on a fill_random failure the old secret is kept in both generations, so cookies keep verifying for as long as the RNG keeps failing (`server/nc_server.c:221`)
@@ -133,17 +133,17 @@ H-014	NOTE	FIXED	core	When /dev/urandom is unavailable the fallback for ids and 
 H-015	NOTE	FIXED	core	CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role	src/netchan.c:1047	Feed CHANNEL_OPEN with dir=7: no channel is opened (c->channels[id] stays NULL)	HARDEN/core.md#H-015	commit:1a81466
 H-016	NOTE	FIXED	core	STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE	src/netchan.c:2127;src/netchan.c:2268	Open a stream channel, write and send, drop the ACK, pass the timeout: retransmissions must be greater than 0	HARDEN/core.md#H-016	commit:e3c981f
 H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer	transport/nc_ws.c:303	HARDEN/harness/h_ws_len.c: a frame with a 2^64-near length returns -1 (survived); before the fix it returned 9 with payload_len SIZE_MAX	HARDEN/crypto-transport.md#H-001	commit:9cf9e46
-H-018	HOLD	OPEN	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:169;crypto/nc_crypto.c:343	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0	HARDEN/crypto-transport.md#H-002	-
+H-018	HOLD	FIXED	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:188	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0 (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-002	commit:c8530ec
 H-019	HOLD	OPEN	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:376;crypto/nc_crypto.c:351	A bogus HELLO followed by a genuine HELLO plus DATA still opens the session; a later genuine HELLO clears a prior verify failure	HARDEN/crypto-transport.md#H-003	-
-H-020	WARN	OPEN	crypto	The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready	crypto/nc_crypto.c:209;crypto/nc_crypto.c:269	An initiator that has sent HELLO but received no valid DATA reports not ready	HARDEN/crypto-transport.md#H-004	-
+H-020	WARN	FIXED	crypto	The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready	crypto/nc_crypto.c:405;crypto/nc_crypto.h:146	ready stays keys-derived, but nc_crypto_peer_confirmed() is false until a peer DATA opens and true after, and the header draws the distinction (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-004	commit:c8530ec
 H-021	WARN	OPEN	transport	nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap	transport/nc_ws.c:328	On a 32-bit build, building a 70000-byte payload emits the correct 8 length bytes	HARDEN/crypto-transport.md#H-005	-
 H-022	WARN	OPEN	transport	The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules	transport/nc_ws.c:287;transport/nc_ws.c:301	A caller-level test shows an unmasked client frame, a set RSV bit, and an over-long control frame are each rejected	HARDEN/crypto-transport.md#H-006	-
 H-023	WARN	OPEN	transport	Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body	transport/nc_ws.c:303	A parser given a declared length that will never arrive times out or is bounded by a per-connection deadline rather than waiting forever	HARDEN/crypto-transport.md#H-007	-
-H-024	NOTE	OPEN	crypto	eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory	crypto/nc_crypto.c:212;crypto/nc_crypto.h:91	An nc_crypto_destroy (or equivalent) zeroes every secret field with crypto_wipe	HARDEN/crypto-transport.md#H-008	-
+H-024	NOTE	FIXED	crypto	eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory	crypto/nc_crypto.c:280;crypto/nc_crypto.c:209	nc_crypto_destroy zeroes every secret field with crypto_wipe, and eph_sk is wiped right after derivation (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-008	commit:c8530ec
 H-025	NOTE	ACCEPTED	crypto	A NULL cfg yields an unauthenticated NN session; accepted because it is the documented behaviour of an optional, caller-selected mode	crypto/nc_crypto.c:221	Documented: the header states NULL cfg means no authentication	HARDEN/crypto-transport.md#H-009	-
 H-026	NOTE	OPEN	transport	An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped	transport/nc_udp.c:27;transport/nc_udp.c:55	Packing ::ffff:a.b.c.d equals packing a.b.c.d	HARDEN/crypto-transport.md#H-010	-
-H-027	NOTE	OPEN	crypto	If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open	crypto/nc_crypto.c:226;crypto/nc_crypto.c:171	A peer fed an all-zero ephemeral becomes ready (that would falsify the fail-closed claim)	HARDEN/crypto-transport.md#H-011	-
-H-028	OPP	OPEN	crypto	Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse	crypto/nc_crypto.c:226	Two sessions opened from one seed produce different session ids	HARDEN/crypto-transport.md#H-012	-
+H-027	NOTE	FIXED	crypto	If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open	crypto/nc_crypto.c:261;crypto/nc_crypto.c:171	nc_crypto_handshake_packet refuses to emit a zero ephemeral, so the sender fails closed too, and a peer fed one still does not become ready (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-011	commit:c8530ec
+H-028	OPP	ACCEPTED	crypto	Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse	crypto/nc_crypto.c:226;crypto/nc_crypto.h:60	Accepted: the struct is single-session by contract (nc_crypto.h) and keeps no cross-session state, so it cannot detect a reused seed; the caller contract that a seed must never be reused is documented	HARDEN/crypto-transport.md#H-012	-
 H-029	HOLD	OPEN	server	A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently	server/nc_server.c:403;src/netchan.c:808	Two cookie INITs with version 0x7f leave peer_count at 0, and still 0 after an hour of service and poll (reviewer reproduced peer_count 2)	HARDEN/server.md#H-013	-
 H-030	WARN	OPEN	server	Cookie validity is counted in rotation calls, not elapsed time, so an idle server with no intervening service call accepts a cookie minted many intervals earlier	server/nc_server.c:212;server/nc_server.c:369	A cookie replayed at t=101000 with no intervening rotation call is rejected (reviewer reproduced acceptance)	HARDEN/server.md#H-014	-
 H-031	WARN	OPEN	server	Cookie rotation fails open: on a fill_random failure the old secret is kept in both generations, so cookies keep verifying for as long as the RNG keeps failing	server/nc_server.c:221	With fill_random stubbed to fail, a pre-failure cookie is rejected during the failing window	HARDEN/server.md#H-015	-
