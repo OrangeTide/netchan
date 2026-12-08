@@ -252,7 +252,7 @@ harness defines so a rotation RNG failure can be forced. The macro is never set
 in a production build.
 
 One check per finding. Open: the matching check prints a diagnostic and the
-program returns non-zero; H-036 additionally trips ASan (a 200-byte over-read in
+program returns non-zero; H-036 also trips ASan (a 200-byte over-read in
 `cookie_with`). Fixed: `survived`.
 
 - H-029: a cookie-valid INIT with version 0x7f is admitted, rejected by the
