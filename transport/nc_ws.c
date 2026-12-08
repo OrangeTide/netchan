@@ -5,6 +5,16 @@
 #include <string.h>
 #include <stdio.h>
 
+/* A declared frame payload above this is a protocol error, not a frame still
+ * arriving. The cap keeps hdr + plen from wrapping size_t (which would let a
+ * 2^64-near length pass the "fully arrived" check and drive the unmask loop
+ * past the buffer) and bounds how long a peer can make the parser wait. The
+ * transport carries datagram-sized messages, so 1 MiB is generous. */
+#define NC_WS_MAX_PAYLOAD  (1u << 20)
+
+/* nc_ws_frame_parse's protocol-error return, as the header documents it. */
+#define NC_WS_PARSE_ERR    (-1L)
+
 /****************************************************************
  * SHA-1 (RFC 3174) -- needed only for the handshake accept key
  ****************************************************************/
@@ -298,9 +308,11 @@ nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f)
             plen = plen << 8 | buf[2 + i];
         hdr = 10;
     }
+    if (plen > NC_WS_MAX_PAYLOAD)
+        return NC_WS_PARSE_ERR;   /* absurd declared length: protocol error */
     if (masked)
         hdr += 4;
-    if (len < hdr + plen)
+    if (len < hdr + plen)         /* plen is bounded, so this cannot wrap */
         return 0;                 /* frame not fully arrived yet */
 
     payload = buf + hdr;

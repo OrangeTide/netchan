@@ -1091,8 +1091,12 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
             struct nc_frag_asm *f = frag_find(ch, seq);
             if (!f) f = frag_alloc(ch, seq, frag_total);
             if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
-                size_t off = (size_t)frag_idx * max_frag_payload(c);
-                if (off + data_len <= c->max_msg) {
+                size_t fp = max_frag_payload(c);
+                size_t off = (size_t)frag_idx * fp;
+                /* A fragment cannot exceed one fragment payload. Without this
+                 * an oversized fragment 0 passes the offset bound below, then
+                 * compaction memmoves the next fragment past the buffer. */
+                if (data_len <= fp && off + data_len <= c->max_msg) {
                     memcpy(pool_ptr(c, f->buf) + off, payload, data_len);
                     f->offsets[frag_idx] = data_len;
                     f->bitmask |= (1u << frag_idx);
@@ -1101,7 +1105,6 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                         /* compact fragments in place, then deliver */
                         uint8_t *base = pool_ptr(c, f->buf);
                         size_t pos = 0;
-                        size_t fp = max_frag_payload(c);
                         for (int i = 0; i < f->total; i++) {
                             if (pos != (size_t)i * fp)
                                 memmove(base + pos, base + i * fp,
@@ -1155,8 +1158,11 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
         struct nc_frag_asm *f = frag_find(ch, seq);
         if (!f) f = frag_alloc(ch, seq, frag_total);
         if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
-            size_t off = (size_t)frag_idx * max_frag_payload(c);
-            if (off + data_len <= c->max_msg) {
+            size_t fp = max_frag_payload(c);
+            size_t off = (size_t)frag_idx * fp;
+            /* A fragment cannot exceed one fragment payload; see the unreliable
+             * path above for why the offset bound alone is not enough. */
+            if (data_len <= fp && off + data_len <= c->max_msg) {
                 memcpy(pool_ptr(c, f->buf) + off, payload, data_len);
                 f->offsets[frag_idx] = data_len;
                 f->bitmask |= (1u << frag_idx);
@@ -1165,7 +1171,6 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                     /* compact fragments in place */
                     uint8_t *base = pool_ptr(c, f->buf);
                     size_t pos = 0;
-                    size_t fp = max_frag_payload(c);
                     for (int i = 0; i < f->total; i++) {
                         if (pos != (size_t)i * fp)
                             memmove(base + pos, base + i * fp, f->offsets[i]);
@@ -1422,6 +1427,36 @@ sizing_resolve(struct netchan_sizing *out, const struct netchan_sizing *in)
     }
 }
 
+/* A sizing is valid only if every product nc_compute_layout forms, and their
+ * running sum, fit in size_t. Without this an overflowing sizing wraps to a
+ * small total and the connection is allocated far too small for the pointers
+ * bound into it. Each term is checked against the headroom left before it. */
+static int
+sizing_valid(const struct netchan_sizing *s)
+{
+    size_t pb, mc, mm, acc;
+
+    if (s->pool_bufs <= 0 || s->max_chan <= 0 || s->max_msg == 0)
+        return 0;
+    pb = (size_t)s->pool_bufs;
+    mc = (size_t)s->max_chan;
+    mm = s->max_msg;
+
+    if (mc > SIZE_MAX / sizeof(struct netchan_chan)) return 0;
+    if (pb > SIZE_MAX / sizeof(int)) return 0;
+    if (pb > SIZE_MAX / mm) return 0;
+
+    acc = sizeof(struct netchan_conn);
+    if (mc * sizeof(struct netchan_chan) > SIZE_MAX - acc) return 0;
+    acc += mc * sizeof(struct netchan_chan);
+    if (pb * sizeof(int) > SIZE_MAX - acc) return 0;
+    acc += pb * sizeof(int);
+    if (mc > SIZE_MAX - acc) return 0;
+    acc += mc;
+    if (pb * mm > SIZE_MAX - acc) return 0;
+    return 1;
+}
+
 /* Initialise a connection in place, for both a fresh allocation and a reset of
  * a pooled one. Everything a connection owns is in the one allocation (this
  * struct and the trailing pool block), so a memset over the whole thing clears
@@ -1455,7 +1490,7 @@ netchan_open_sized(int server, const struct netchan_sizing *sizing)
     struct netchan_conn *c;
 
     sizing_resolve(&s, sizing);
-    if (s.pool_bufs <= 0 || s.max_chan <= 0 || s.max_msg == 0)
+    if (!sizing_valid(&s))
         return NULL;
     nc_compute_layout(&L, s.max_chan, s.pool_bufs, s.max_msg);
     c = malloc(L.total);            /* conn_init memsets the whole block */
@@ -1477,7 +1512,7 @@ netchan_footprint(const struct netchan_sizing *sizing)
     struct nc_layout L;
 
     sizing_resolve(&s, sizing);
-    if (s.pool_bufs <= 0 || s.max_chan <= 0 || s.max_msg == 0)
+    if (!sizing_valid(&s))
         return 0;
     nc_compute_layout(&L, s.max_chan, s.pool_bufs, s.max_msg);
     return L.total;
