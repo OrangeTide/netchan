@@ -9,9 +9,7 @@ draft: false
 netchan was built for small, often trusted groups: a game a friend hosts, a
 handful of peers on a LAN. A sharded MMO is a different animal. It faces the
 open internet, it carries a few hundred clients per shard, and a player crosses
-from one shard to another without logging out. This note records what that use
-case asks of netchan, what the core already answers, and where the first piece
-of new work is.
+from one shard to another without logging out.
 
 ## What the core already answers
 
@@ -36,9 +34,9 @@ whose pools are fixed inside it, so a few hundred of them is a few hundred
 allocations and no per-packet heap traffic. The demux a server does, reading the
 connection id from a datagram with `netchan_peek_id` and finding the matching
 connection, is a linear scan in the example server. Over a few hundred
-connections at a few thousand packets a second that is a couple of million
-comparisons a second, which is free, so the example's scan is nothing to rewrite
-at this scale. A real server layer would not scan at all, and the reason is in
+connections at a few thousand packets a second, that is a couple of million
+comparisons a second. That is free, so the example's scan is nothing to rewrite.
+A real server layer would not scan at all, and the reason is in
 the next section: the server mints the connection id, so the lookup is a direct
 index, not a search.
 
@@ -154,8 +152,8 @@ client should keep its origin connection until it is actually connected to the
 target, rather than tearing down the moment the redirect arrives, so a lost
 redirect or an unreachable target does not drop the player into nothing. That
 overlap, and the hysteresis a player who walks back and forth across a boundary
-needs, are the application's to own, but the player only crosses without a
-visible drop if they are there.
+needs, are the application's to own. Without them, the player sees exactly the
+drop the handoff exists to hide.
 
 ### Security
 
