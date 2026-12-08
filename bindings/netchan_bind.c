@@ -18,6 +18,7 @@
 #include "nc_auth.h"
 #include "keystore.h"
 #include "nc_nat.h"
+#include "nc_reach.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1733,4 +1734,61 @@ ncb_roomcode_decode(const char *code, ncb_addr *out)
     if (!out)
         return NCB_ERR;
     return nc_roomcode_decode(code, &out->a);
+}
+
+/****************************************************************
+ * Reach -- NAT hole punching
+ ****************************************************************/
+
+struct ncb_reach {
+    struct nc_reach r;
+};
+
+ncb_reach *
+ncb_reach_new(void)
+{
+    return calloc(1, sizeof(ncb_reach));
+}
+
+void
+ncb_reach_free(ncb_reach *s)
+{
+    free(s);
+}
+
+int
+ncb_reach_session(ncb_reach *s, const ncb_addr *me, const ncb_addr *peer)
+{
+    if (!s || !me || !peer)
+        return NCB_ERR;
+    return nc_reach_session(&s->r, &me->a, &peer->a);
+}
+
+int
+ncb_reach_role(const ncb_reach *s)
+{
+    return s ? s->r.role : NCB_ERR;
+}
+
+void
+ncb_reach_peer(const ncb_reach *s, ncb_addr *out)
+{
+    if (s && out)
+        out->a = s->r.peer;
+}
+
+long
+ncb_reach_build(void *out, size_t outlen, const ncb_reach *s, int kind)
+{
+    if (!s)
+        return NCB_ERR;
+    return nc_reach_build(out, outlen, &s->r, kind);
+}
+
+int
+ncb_reach_parse(const ncb_reach *s, const void *pkt, size_t len)
+{
+    if (!s)
+        return NCB_ERR;
+    return nc_reach_parse(&s->r, pkt, len);
 }

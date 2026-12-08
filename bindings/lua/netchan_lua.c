@@ -60,6 +60,7 @@
 #define MT_FB         "netchan.form_builder"
 #define MT_VALUES     "netchan.values"
 #define MT_FRAMER     "netchan.framer"
+#define MT_REACH      "netchan.reach"
 
 /****************************************************************
  * Userdata layouts
@@ -136,6 +137,10 @@ struct values_ud {
 struct framer_ud {
     ncb_framer *f;
     size_t cap;
+};
+
+struct reach_ud {
+    ncb_reach *r;
 };
 
 struct int_const {
@@ -2741,6 +2746,112 @@ l_framer_next(lua_State *L)
 }
 
 /****************************************************************
+ * Reach -- NAT hole punching
+ ****************************************************************/
+
+static ncb_reach *
+check_reach(lua_State *L, int idx)
+{
+    struct reach_ud *ru = luaL_checkudata(L, idx, MT_REACH);
+
+    if (!ru->r)
+        luaL_error(L, "netchan: reach session is gone");
+    return ru->r;
+}
+
+/* reach(): a fresh, underived punching session. Call session() before use. */
+static int
+l_reach(lua_State *L)
+{
+    struct reach_ud *ru = new_handle(L, sizeof(*ru), MT_REACH);
+
+    ru->r = ncb_reach_new();
+    if (!ru->r)
+        return luaL_error(L, "netchan: out of memory");
+    return 1;
+}
+
+static int
+l_reach_gc(lua_State *L)
+{
+    struct reach_ud *ru = luaL_checkudata(L, 1, MT_REACH);
+
+    ncb_reach_free(ru->r);
+    ru->r = NULL;
+    return 0;
+}
+
+/* session(me, peer): derive the token and role from the address pair.
+ * Returns true, or false when the addresses are unset or identical. */
+static int
+l_reach_session(lua_State *L)
+{
+    ncb_reach *r = check_reach(L, 1);
+    struct addr_ud *me = check_addr(L, 2);
+    struct addr_ud *peer = check_addr(L, 3);
+
+    lua_pushboolean(L, ncb_reach_session(r, me->a, peer->a) == NCB_OK);
+    return 1;
+}
+
+/* role(): REACH_ROLE_CLIENT or REACH_ROLE_SERVER for this peer. */
+static int
+l_reach_role(lua_State *L)
+{
+    ncb_reach *r = check_reach(L, 1);
+
+    lua_pushinteger(L, ncb_reach_role(r));
+    return 1;
+}
+
+/* peer(): the address punches are fired at and the peer connects to. */
+static int
+l_reach_peer(lua_State *L)
+{
+    ncb_reach *r = check_reach(L, 1);
+    ncb_addr *a = ncb_addr_new();
+
+    if (!a)
+        return luaL_error(L, "netchan: out of memory");
+    ncb_reach_peer(r, a);
+    wrap_addr(L, a);
+    return 1;
+}
+
+/* build(kind): a punch or punch-ack packet as a string. */
+static int
+l_reach_build(lua_State *L)
+{
+    ncb_reach *r = check_reach(L, 1);
+    int kind = luaL_checkint(L, 2);
+    uint8_t out[NCB_REACH_PACKET_LEN];
+    long n;
+
+    n = ncb_reach_build(out, sizeof(out), r, kind);
+    if (n < 0)
+        return luaL_error(L, "netchan: could not build a reach packet");
+    lua_pushlstring(L, (const char *)out, (size_t)n);
+    return 1;
+}
+
+/* parse(pkt): REACH_PUNCH or REACH_PUNCH_ACK, or nil when the packet is not
+ * for this session. */
+static int
+l_reach_parse(lua_State *L)
+{
+    ncb_reach *r = check_reach(L, 1);
+    size_t len;
+    const char *pkt = luaL_checklstring(L, 2, &len);
+    int kind = ncb_reach_parse(r, pkt, len);
+
+    if (kind == NCB_ERR)
+        lua_pushnil(L);
+    else
+        lua_pushinteger(L, kind);
+    return 1;
+}
+
+/****************************************************************
  * Class tables
  ****************************************************************/
 
@@ -2915,6 +3026,15 @@ static const luaL_Reg framer_methods[] = {
     { NULL, NULL },
 };
 
+static const luaL_Reg reach_methods[] = {
+    { "session", l_reach_session },
+    { "role", l_reach_role },
+    { "peer", l_reach_peer },
+    { "build", l_reach_build },
+    { "parse", l_reach_parse },
+    { NULL, NULL },
+};
+
 static const luaL_Reg module_funcs[] = {
     { "version", l_version },
     { "addr", l_addr },
@@ -2952,6 +3072,7 @@ static const luaL_Reg module_funcs[] = {
     { "stun_parse_response", l_stun_parse_response },
     { "roomcode_encode", l_roomcode_encode },
     { "roomcode_decode", l_roomcode_decode },
+    { "reach", l_reach },
     { NULL, NULL },
 };
 
@@ -3022,6 +3143,10 @@ static const struct int_const module_consts[] = {
     { "HOST_UNKNOWN", KS_HOST_UNKNOWN },
     { "HOST_MATCH", KS_HOST_MATCH },
     { "HOST_CHANGED", KS_HOST_CHANGED },
+    { "REACH_PUNCH", NCB_REACH_PUNCH },
+    { "REACH_PUNCH_ACK", NCB_REACH_PUNCH_ACK },
+    { "REACH_ROLE_CLIENT", NCB_REACH_ROLE_CLIENT },
+    { "REACH_ROLE_SERVER", NCB_REACH_ROLE_SERVER },
 };
 
 /****************************************************************
@@ -3054,5 +3179,6 @@ luaopen_netchan(lua_State *L)
     define_class(L, MT_FB, fb_methods, l_gc_none);
     define_class(L, MT_VALUES, values_methods, l_values_gc);
     define_class(L, MT_FRAMER, framer_methods, l_framer_gc);
+    define_class(L, MT_REACH, reach_methods, l_reach_gc);
     return 1;
 }

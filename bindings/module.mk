@@ -24,7 +24,7 @@ SHARED_LIBS += netchan_c
 netchan_c_DIR := $(ROOT)
 netchan_c_SRCS = netchan_bind.c
 netchan_c_LIBS = netchan_core nc_udp nc_crypto nc_auth nc_keystore nc_beacon \
-                 nc_nat monocypher
+                 nc_nat nc_reach monocypher
 # A soname so a consumer records "libnetchan_c.so" as its dependency rather
 # than the relative path the linker was handed, which would only resolve from
 # the repository root.

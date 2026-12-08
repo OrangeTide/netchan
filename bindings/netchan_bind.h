@@ -468,4 +468,49 @@ long ncb_roomcode_encode(char *out, size_t outlen, const ncb_addr *addr);
  * length, a stray character, or a failed check digit; out is then untouched. */
 int  ncb_roomcode_decode(const char *code, ncb_addr *out);
 
+/****************************************************************
+ * Reach -- punching a path between two peers behind a NAT
+ *
+ * Once STUN has learned each peer's public address and a rendezvous has
+ * exchanged them, a session is derived from the pair. The caller fires the
+ * punches on its own clock and hands the opened path to the connection API.
+ * These sit on nc_reach.h. A reach session is held by value in C; the shim
+ * owns one behind this opaque handle.
+ ****************************************************************/
+
+typedef struct ncb_reach ncb_reach;
+
+/* Packet kinds and roles, mirrored from nc_reach.h. */
+#define NCB_REACH_PUNCH        1
+#define NCB_REACH_PUNCH_ACK    2
+#define NCB_REACH_ROLE_CLIENT  0
+#define NCB_REACH_ROLE_SERVER  1
+#define NCB_REACH_PACKET_LEN  16
+
+ncb_reach *ncb_reach_new(void);
+void       ncb_reach_free(ncb_reach *s);
+
+/** Derive the session from my public address and the peer's. Returns NCB_OK,
+ * or NCB_ERR if either address is unset or the two are identical. The result
+ * does not depend on argument order: both peers derive the same session. */
+int  ncb_reach_session(ncb_reach *s, const ncb_addr *me, const ncb_addr *peer);
+
+/** The role this peer takes once the path is open: NCB_REACH_ROLE_CLIENT calls
+ * the connect side, NCB_REACH_ROLE_SERVER opens and accepts. */
+int  ncb_reach_role(const ncb_reach *s);
+
+/** Copy the address punches are fired at, and the peer later connects to,
+ * into out. */
+void ncb_reach_peer(const ncb_reach *s, ncb_addr *out);
+
+/** Build a punch (NCB_REACH_PUNCH) or a punch-ack (NCB_REACH_PUNCH_ACK) into
+ * out. Returns NCB_REACH_PACKET_LEN, or NCB_ERR if out is too small or kind is
+ * neither. */
+long ncb_reach_build(void *out, size_t outlen, const ncb_reach *s, int kind);
+
+/** Classify an inbound datagram against this session. Returns NCB_REACH_PUNCH
+ * or NCB_REACH_PUNCH_ACK for a packet carrying our magic and token, or NCB_ERR
+ * for anything else. The source address is read from the socket, not here. */
+int  ncb_reach_parse(const ncb_reach *s, const void *pkt, size_t len);
+
 #endif /* NETCHAN_BIND_H */

@@ -375,6 +375,58 @@ begin
   ncb_addr_free(decoded);
 end;
 
+{ ---- 7. Reach: derive a session, cross a punch with its ack ---- }
+
+procedure ReachDemo;
+var
+  addrA, addrB, peerOut: TNcbAddr;
+  sA, sB: TNcbReach;
+  pkt: array[0..NCB_REACH_PACKET_LEN - 1] of cuint8;
+  n: clong;
+  roleA, roleB: cint;
+begin
+  writeln('7. reach: derive a session, cross a punch with its ack');
+
+  addrA := MakeAddr(25565);
+  addrB := MakeAddr(25566);
+  sA := ncb_reach_new;
+  sB := ncb_reach_new;
+  peerOut := ncb_addr_new;
+
+  { Both sides derive from the same pair, in either order, and agree. }
+  Check(ncb_reach_session(sA, addrA, addrB) = NCB_OK, 'side A derived a session');
+  Check(ncb_reach_session(sB, addrB, addrA) = NCB_OK, 'side B derived a session');
+
+  { Exactly one side is the client, so the two roles must differ. }
+  roleA := ncb_reach_role(sA);
+  roleB := ncb_reach_role(sB);
+  Check(((roleA = NCB_REACH_ROLE_CLIENT) and (roleB = NCB_REACH_ROLE_SERVER)) or
+        ((roleA = NCB_REACH_ROLE_SERVER) and (roleB = NCB_REACH_ROLE_CLIENT)),
+        'the two peers take opposite roles');
+
+  { A fires a punch; B classifies it as a punch. }
+  n := ncb_reach_build(@pkt[0], csize_t(SizeOf(pkt)), sA, NCB_REACH_PUNCH);
+  Check(n = NCB_REACH_PACKET_LEN, 'a punch is the fixed length');
+  Check(ncb_reach_parse(sB, @pkt[0], csize_t(n)) = NCB_REACH_PUNCH,
+        'the peer classifies the punch');
+
+  { B answers with an ack, which A classifies as an ack. }
+  n := ncb_reach_build(@pkt[0], csize_t(SizeOf(pkt)), sB, NCB_REACH_PUNCH_ACK);
+  Check(ncb_reach_parse(sA, @pkt[0], csize_t(n)) = NCB_REACH_PUNCH_ACK,
+        'the punch-ack completes the round trip');
+
+  { The session names the address to connect toward. }
+  ncb_reach_peer(sA, peerOut);
+  Check(NcbRoomcodeEncode(peerOut) = NcbRoomcodeEncode(addrB),
+        'the session points at the peer address');
+
+  ncb_addr_free(addrA);
+  ncb_addr_free(addrB);
+  ncb_addr_free(peerOut);
+  ncb_reach_free(sA);
+  ncb_reach_free(sB);
+end;
+
 { ---- Main ---- }
 
 begin
@@ -390,11 +442,12 @@ begin
   AuthDemo;
   SizingDemo;
   NatDemo;
+  ReachDemo;
 
   writeln;
   if failures > 0 then begin
     writeln(failures, ' check(s) failed');
     Halt(1);
   end;
-  writeln('ok: core, crypto, beacon, auth, sizing and nat checks passed');
+  writeln('ok: core, crypto, beacon, auth, sizing, nat and reach checks passed');
 end.

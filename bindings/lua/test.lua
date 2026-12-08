@@ -165,6 +165,39 @@ section("nat", function()
 end)
 
 ---------------------------------------------------------------------------
+-- 1d. Reach: derive a session and cross a punch with its ack
+---------------------------------------------------------------------------
+
+section("reach", function()
+    local addr_a = nc.addr("127.0.0.1", 25565)
+    local addr_b = nc.addr("127.0.0.1", 25566)
+    local a = nc.reach()
+    local b = nc.reach()
+
+    check(a:session(addr_a, addr_b), "side A derives a session")
+    check(b:session(addr_b, addr_a), "side B derives a session")
+
+    local role_a, role_b = a:role(), b:role()
+    check((role_a == nc.REACH_ROLE_CLIENT and role_b == nc.REACH_ROLE_SERVER) or
+          (role_a == nc.REACH_ROLE_SERVER and role_b == nc.REACH_ROLE_CLIENT),
+          "the two peers take opposite roles")
+
+    local punch = a:build(nc.REACH_PUNCH)
+    check(#punch == 16, "a punch is the fixed length")
+    check(b:parse(punch) == nc.REACH_PUNCH, "the peer classifies the punch")
+
+    local ack = b:build(nc.REACH_PUNCH_ACK)
+    check(a:parse(ack) == nc.REACH_PUNCH_ACK,
+          "the punch-ack completes the round trip")
+
+    check(a:parse("sixteen--bytes!!") == nil, "a stray datagram is rejected")
+
+    local peer = a:peer()
+    local _, pport = peer:text()
+    check(pport == 25566, "the session points at the peer address")
+end)
+
+---------------------------------------------------------------------------
 -- 2. Crypto: two roles, handshake, seal and open both ways
 ---------------------------------------------------------------------------
 

@@ -37,6 +37,7 @@ type
   TNcbForm       = Pointer;
   TNcbFormBuilder = Pointer;
   TNcbValues     = Pointer;
+  TNcbReach      = Pointer;
 
 { The shared object the externals below are imported from. }
 const
@@ -169,6 +170,13 @@ const
   NCB_STUN_RESP_MAX    = 576;
   NCB_ROOMCODE_STRLEN  = 14;
   NCB_ROOMCODE_BUFSIZE = 15;
+
+  { Reach: NAT hole punching (nc_reach.h via the shim) }
+  NCB_REACH_PUNCH       = 1;
+  NCB_REACH_PUNCH_ACK   = 2;
+  NCB_REACH_ROLE_CLIENT = 0;
+  NCB_REACH_ROLE_SERVER = 1;
+  NCB_REACH_PACKET_LEN  = 16;
 
 { ---- Callback types ---- }
 
@@ -418,6 +426,16 @@ function ncb_stun_build_request(out_: Pointer; outlen: csize_t; txn: PByte): clo
 function ncb_stun_parse_response(pkt: Pointer; len: csize_t; txn: PByte; out_: TNcbAddr): cint; cdecl; external NETCHAN_C_LIB name 'ncb_stun_parse_response';
 function ncb_roomcode_encode(out_: PAnsiChar; outlen: csize_t; addr: TNcbAddr): clong; cdecl; external NETCHAN_C_LIB name 'ncb_roomcode_encode';
 function ncb_roomcode_decode(code: PAnsiChar; out_: TNcbAddr): cint; cdecl; external NETCHAN_C_LIB name 'ncb_roomcode_decode';
+
+{ ---- Reach: NAT hole punching ---- }
+
+function ncb_reach_new: TNcbReach; cdecl; external NETCHAN_C_LIB name 'ncb_reach_new';
+procedure ncb_reach_free(s: TNcbReach); cdecl; external NETCHAN_C_LIB name 'ncb_reach_free';
+function ncb_reach_session(s: TNcbReach; me: TNcbAddr; peer: TNcbAddr): cint; cdecl; external NETCHAN_C_LIB name 'ncb_reach_session';
+function ncb_reach_role(s: TNcbReach): cint; cdecl; external NETCHAN_C_LIB name 'ncb_reach_role';
+procedure ncb_reach_peer(s: TNcbReach; out_: TNcbAddr); cdecl; external NETCHAN_C_LIB name 'ncb_reach_peer';
+function ncb_reach_build(out_: Pointer; outlen: csize_t; s: TNcbReach; kind: cint): clong; cdecl; external NETCHAN_C_LIB name 'ncb_reach_build';
+function ncb_reach_parse(s: TNcbReach; pkt: Pointer; len: csize_t): cint; cdecl; external NETCHAN_C_LIB name 'ncb_reach_parse';
 
 { ---- Helpers: addresses ---- }
 

@@ -32,9 +32,10 @@ channels, events, statistics, explicit memory sizing, configuration, and
 addresses built from a host and port), the encrypted transport (`nc_crypto`),
 service discovery
 (`nc_beacon`), the key and password files (`keystore`), the login
-conversation (`nc_auth`, both sides, including forms and stream framing), and
-the NAT helpers (`nc_nat`: a STUN binding request and reply, and the room
-code codec).
+conversation (`nc_auth`, both sides, including forms and stream framing), the
+NAT helpers (`nc_nat`: a STUN binding request and reply, and the room code
+codec), and hole punching (`nc_reach`: a session derived from two public
+addresses, then the punch and punch-ack packets).
 
 The application still owns its socket. The core API takes datagrams in
 through `feed` and hands them out through `send_next`, exactly as it does
