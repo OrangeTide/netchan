@@ -125,8 +125,28 @@ section("core", function()
           "connection stats count sent packets")
     check(type(client:frags_dropped()) == "number",
           "frags_dropped reports a count")
+    check(type(nc.version_number()) == "number" and nc.version_number() > 0,
+          "version_number reports a packed version")
+    local cloned = caddr:clone()
+    local chost = cloned:text()
+    check(chost == "127.0.0.1", "a cloned address keeps its host")
     client:close()
     server:close()
+end)
+
+---------------------------------------------------------------------------
+-- 1a2. peek_id: read a connection id straight off a datagram
+---------------------------------------------------------------------------
+
+section("peek_id", function()
+    local saddr = nc.addr("127.0.0.1", 20000)
+    local client = nc.open(0)
+    client:connect(saddr)
+    local init = client:send_next(now())
+    check(init ~= nil, "the client produced a CONNECT_INIT")
+    check(init ~= nil and nc.peek_id(init) == client:id(),
+          "peek_id reads the connection id from the datagram")
+    client:close()
 end)
 
 ---------------------------------------------------------------------------
@@ -396,6 +416,10 @@ section("auth", function()
     local sk2, pk2 = nc.keyfile_load(path, "pw")
     check(#sk2 == 64 and pk2 == made_pk, "keyfile_load returns the stored key pair")
     os.remove(path)
+
+    client:clear()
+    check(client:state() == nc.AUTH_STATE_PENDING,
+          "a cleared conversation is pending again")
 end)
 
 ---------------------------------------------------------------------------

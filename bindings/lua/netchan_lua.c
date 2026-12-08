@@ -686,6 +686,27 @@ l_version(lua_State *L)
     return 1;
 }
 
+/* version_number(): the packed integer version, the companion to the string
+ * from version(). */
+static int
+l_version_number(lua_State *L)
+{
+    lua_pushinteger(L, ncb_version());
+    return 1;
+}
+
+/* peek_id(pkt): the connection id carried in a raw datagram, without parsing
+ * it into a connection. */
+static int
+l_peek_id(lua_State *L)
+{
+    size_t len;
+    const char *pkt = luaL_checklstring(L, 1, &len);
+
+    lua_pushnumber(L, (lua_Number)ncb_peek_id(pkt, len));
+    return 1;
+}
+
 static int
 l_addr(lua_State *L)
 {
@@ -727,6 +748,20 @@ l_addr_text(lua_State *L)
     lua_pushstring(L, host);
     lua_pushinteger(L, port);
     return 2;
+}
+
+/* clone(): a new address holding a copy of this one. */
+static int
+l_addr_clone(lua_State *L)
+{
+    struct addr_ud *au = check_addr(L, 1);
+    ncb_addr *a = ncb_addr_new();
+
+    if (!a)
+        return luaL_error(L, "netchan: out of memory");
+    ncb_addr_copy(a, au->a);
+    wrap_addr(L, a);
+    return 1;
 }
 
 /* ---- NAT helpers: STUN and the room code ---- */
@@ -2325,6 +2360,16 @@ l_auth_cancel(lua_State *L)
     return 0;
 }
 
+/* clear(): reset the conversation so the object can be reused. */
+static int
+l_auth_clear(lua_State *L)
+{
+    struct auth_ud *au = check_auth(L, 1);
+
+    ncb_auth_clear(au->a);
+    return 0;
+}
+
 static int
 l_auth_pending_token(lua_State *L)
 {
@@ -3196,6 +3241,7 @@ static const luaL_Reg chan_methods[] = {
 
 static const luaL_Reg addr_methods[] = {
     { "text", l_addr_text },
+    { "clone", l_addr_clone },
     { NULL, NULL },
 };
 
@@ -3279,6 +3325,7 @@ static const luaL_Reg auth_methods[] = {
     { "state", l_auth_state },
     { "user", l_auth_user },
     { "cancel", l_auth_cancel },
+    { "clear", l_auth_clear },
     { "form", l_auth_form },
     { "submit", l_auth_submit },
     { "pending_token", l_auth_pending_token },
@@ -3348,6 +3395,8 @@ static const luaL_Reg server_methods[] = {
 
 static const luaL_Reg module_funcs[] = {
     { "version", l_version },
+    { "version_number", l_version_number },
+    { "peek_id", l_peek_id },
     { "addr", l_addr },
     { "cfg", l_cfg },
     { "event", l_event },
