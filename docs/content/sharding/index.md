@@ -119,19 +119,43 @@ The sending side mirrors the accept frame that already exists.
   struct nc_addr *to, uint32_t new_conn_id)`. It refuses unless the connection
   is a server-side connection in the connected state, queues the redirect, and
   moves the connection to a new `REDIRECTING` state.
-- Retransmission. A single send would strand the handoff on one lost datagram,
-  which is the failure the project already decided a handshake must survive. So
-  `netchan_service` re-queues the redirect on the ordinary retransmit cadence
-  while the connection is `REDIRECTING`, bounded by the same attempt cap the
-  connect handshake uses, and then closes. The client migrating away is the
-  implicit acknowledgement; the origin stops hearing from it. An explicit
-  redirect-ack frame could be added later if that proves too loose, but it is
-  not needed for a first cut.
+- Retransmission, because a redirect is a state-changing control message and a
+  single send that is dropped would strand the handoff, which is the failure the
+  project already decided a handshake must survive. `netchan_service` re-queues
+  the redirect on the ordinary retransmit cadence while the connection is
+  `REDIRECTING`, bounded by the same attempt cap the connect handshake uses. The
+  posture here is the one QUIC takes with its own close: the control message is
+  best effort, and a bounded retransmit plus an independent timeout is enough.
+  There is no explicit redirect-ack on the wire; the client migrating away is the
+  implicit acknowledgement, and the retransmit window is the backstop. An ack
+  frame could be added later if that proves too loose, but it is not needed for a
+  first cut.
+- An explicit, observed close, so the handoff does not leak a connection. When
+  the retransmit window ends the origin moves to `CLOSED` and raises
+  `NETCHAN_EV_DISCONNECTED`, the same event every other close the application did
+  not itself initiate already raises. This matters because a server reaps a peer
+  on that event: it is what tells the application to call `netchan_close` and
+  free the slot. A quiet transition to `CLOSED` would leave the slot marked
+  active forever. The event fires when `REDIRECTING` concludes, not when
+  `netchan_redirect` is called, because the connection has to stay alive to
+  retransmit. So the origin's lifetime after a redirect is bounded, a handful of
+  attempts at the connect cadence, and then it is reaped through the ordinary
+  path. QUIC leans on its own timer to drop state here; netchan leans on the
+  event because the application owns the slot.
 
-The client side needs no core change. The application already receives the
-event. The recommended flow is to open a new connection, call `netchan_connect`
-to the redirect address, and carry `redirect_conn_id` as the session hint the
-target shard is waiting for.
+The client side needs almost no core change. The application already receives
+the event. The recommended flow is to open a new connection, call
+`netchan_connect` to the redirect address, and carry `redirect_conn_id` as the
+session hint the target shard is waiting for. Two robustness points belong here.
+The core should suppress a duplicate redirect event, since the retransmit means
+the client can receive the frame several times and must act once, the same way
+the handshake already treats a repeated INIT or ACCEPT as idempotent. And the
+client should keep its origin connection until it is actually connected to the
+target, rather than tearing down the moment the redirect arrives, so a lost
+redirect or an unreachable target does not drop the player into nothing. That
+overlap, and the hysteresis a player who walks back and forth across a boundary
+needs, are the application's to own, but the handoff is only seamless if they
+are there.
 
 ### Security
 
@@ -147,13 +171,15 @@ pre-authorize the target rather than following an arbitrary redirect.
 ### Cost
 
 One connection state, a builder of a few lines, a public function of a dozen or
-so, a few lines in the service routine for the bounded retransmit, and the
-tests: a handoff round trip for IPv4 and IPv6, a dropped first redirect that the
-retransmit recovers, a redirect refused on a client or a non-connected
-connection, and the malformed-frame cases the decoder's length checks already
-guard. No new per-connection memory beyond the control buffer that already
-exists, and no wire-version bump, because the frame id is already allocated and
-every client already decodes it.
+so, a few lines in the service routine for the bounded retransmit, a guard that
+drops a duplicate redirect, and the tests: a handoff round trip for IPv4 and
+IPv6, a dropped first redirect that the retransmit recovers, the origin reaching
+`CLOSED` with a `NETCHAN_EV_DISCONNECTED` the server can reap on, a duplicate
+redirect that raises the client event only once, a redirect refused on a client
+or a non-connected connection, and the malformed-frame cases the decoder's
+length checks already guard. No new per-connection memory beyond the control
+buffer that already exists, and no wire-version bump, because the frame id is
+already allocated and every client already decodes it.
 
 ## Where this leaves the roadmap
 
