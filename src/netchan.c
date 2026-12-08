@@ -1037,9 +1037,17 @@ static int
 process_path_challenge(struct netchan_conn *c, const uint8_t *p, size_t len)
 {
     if (len < 1 + NC_PATH_NONCE_LEN) return NETCHAN_ERR_PROTO;
-    /* Echo the nonce straight back. The response rides the control queue to
-     * peer_addr, which is the address the challenge came from, so only a host
-     * actually reachable at that address can complete the round trip. */
+    /*
+     * Echo the nonce back over the control queue, which is flushed to
+     * peer_addr. This is deliberate, not the challenge's source address: in a
+     * single-side migration the responder's peer_addr is the challenger (the
+     * static end), so the echo reaches it. Replying to the datagram's source
+     * instead would turn a holder of the conn_id into a reflector, bouncing a
+     * PATH_RESPONSE to any address it spoofs as the source of a forged
+     * challenge. The cost is that a simultaneous migration of both ends is not
+     * validated here; that is left to the crypto decorator (H-004), which is
+     * also what makes a forged challenge unspoofable in the first place.
+     */
     ctrl_path_response(c, p + 1);
     return 1 + NC_PATH_NONCE_LEN;
 }
@@ -1833,7 +1841,15 @@ netchan_feed(struct netchan_conn *c, const void *pkt, size_t len,
         }
     }
 
-    /* store peer address on first packet (server side) */
+    /*
+     * Adopt the peer address from the first packet (server side) without a
+     * path challenge here. The return-routability check for this first address
+     * is the caller's cookie handshake: the application admits a client only
+     * after netchan_build_cookie_challenge and the echoed cookie prove the
+     * source can receive at that address. A later datagram from a different
+     * address does not get this free pass; it goes through the migration
+     * challenge above (H-013).
+     */
     if (c->peer_addr.len == 0 && from && from->len > 0) {
         c->peer_addr = *from;
     }

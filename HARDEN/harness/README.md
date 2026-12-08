@@ -124,3 +124,18 @@ nonce. Open: C2 displaced C1 and reset the nonce, so C1's echo did not match and
 the session did not migrate (`DISPLACED`). Fixed: the in-flight validation owns
 the slot, so C1's echo still matches and the session migrates to C1,
 `survived`.
+
+## h_core_pathreply.c  (core H-013, PATH_CHALLENGE reply address)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_pathreply.c -o h_core_pathreply
+./h_core_pathreply
+```
+
+Pins the deliberate behavior H-013 was resolved to keep: a PATH_RESPONSE is sent
+to peer_addr, not to the challenge's source, so a conn_id holder cannot make the
+responder reflect to a spoofed source. Feeds a PATH_CHALLENGE, then checks the
+next datagram is addressed to peer_addr and carries the echoed nonce. A change
+to reply-to-source would address it elsewhere and trip this; `survived` while
+the documented behavior holds.
