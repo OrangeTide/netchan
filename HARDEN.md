@@ -50,7 +50,7 @@ id	sev	state	area	claim	where	falsifier	back	fwd
 H-001	BLOCK	FIXED	core	Fragment reassembly bounded each fragment's start offset against max_msg but not its own length, so a crafted fragment 0 of up to max_msg bytes passed and compaction memmoved the next fragment past the pool buffer (attacker bytes out of bounds)	src/netchan.c:1094;src/netchan.c:1162	HARDEN/harness/h_core_frag.c: ./h_core_frag prints survived (ASan heap-buffer-overflow in memmove before the fix); a fragment with data_len > max_frag_payload is rejected	HARDEN/core.md#H-001	commit:9cf9e46
 H-002	BLOCK	FIXED	core	A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit	src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707	Feed 64 in-order 1-byte reliable messages without reading them; the next ACK must carry 62, not 63 (passing means delivery was not falsely acknowledged)	HARDEN/core.md#H-002	commit:edead2b
 H-003	BLOCK	FIXED	core	nc_compute_layout multiplied the pool dimensions with no overflow check, so an overflowing sizing wrapped to a small total and netchan_open_sized returned a non-NULL undersized connection, against the header's "NULL on a bad sizing"	src/netchan.c:404;src/netchan.c:1465	HARDEN/harness/h_size.c: netchan_footprint(pool_bufs=2, max_msg=2^63) returns 0 and open returns NULL, and the default sizing is still accepted	HARDEN/core.md#H-003	commit:9cf9e46
-H-004	HOLD	OPEN	core	All frame authority rests on the plaintext 32-bit conn_id, so an on-path attacker who has seen one datagram can send DATA from its own address, pass the migration nonce round trip, and move the session to itself; the mitigation is the nc_crypto decorator sealing every datagram	src/netchan.c:1683;src/netchan.c:995	With the session sealed by nc_crypto, an attacker that lacks the key cannot make the core adopt its address as peer_addr; a reader must decide whether unencrypted use is in the threat model	HARDEN/core.md#H-004	-
+H-004	HOLD	FIXED	core	All frame authority rests on the plaintext 32-bit conn_id (a bearer token); the move-the-session-to-itself vector is now gated by a keyed proof over a per-connection secret, and the residual bearer-token trust is a documented, accepted contract that the nc_crypto decorator closes for untrusted peers	src/netchan.c:1215;HARDEN/DESIGN-migration-key.md	With a migration secret set, a PATH_RESPONSE echoing the raw nonce does not migrate the session and SipHash(migrate_key, nonce) does (harness h_core_migratekey.c); the residual bearer model is accepted and the nc_crypto contract is stated in docs/content/architecture/index.md	HARDEN/core.md#H-004	commit:8e0f394
 H-005	WARN	FIXED	core	Partial fragment reassemblies never expire: 4 incomplete messages per channel pin the frag slots and their pool buffers forever, so ordinary unreliable loss eventually blocks all later fragmented messages on that channel	src/netchan.c:781;src/netchan.c:2152	After 4 partial reassemblies, advance now_ms by 60000, service, then deliver a new complete fragmented message; its delivery proves an expiry exists	HARDEN/core.md#H-005	commit:e3c981f
 H-006	WARN	FIXED	core	Out-of-order reliable frames (seq in recv+1..+63) each take a pool buffer with no reaper, so 63 forged frames pin the pool and local writes then return NOMEM; the first copy of a seq wins, so forged content displaces the genuine frame	src/netchan.c:1189;src/netchan.c:466	Feed 63 out-of-order reliable frames, then attempt 32 local writes; at least 32 succeed only if the reorder buffer does not monopolise the pool	HARDEN/core.md#H-006	commit:e3c981f
 H-007	WARN	FIXED	core	ACK retires reliable outgoing entries that were never transmitted (no frag_sent check), counting them acked and freeing their buffers, so a forged early ACK drops a message the sender still owed	src/netchan.c:1280	Write seq 0 but do not send it, feed ACK(0): msgs_acked must stay 0 (it becomes 1 today)	HARDEN/core.md#H-007	commit:1a81466
@@ -114,6 +114,22 @@ H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth deco
 
 ## Round log
 
+- 2026-12-08, round 2 phase 4, H-004 at 8e0f394: the plaintext-conn_id trust
+  model. Resolved by the owner's decision to key the migration gate (the chosen
+  option over declaring the bearer model and relying on the decorator alone). A
+  per-connection secret is minted at netchan_accept, carried once in
+  CONNECT_ACCEPT (grown to 26 bytes), and stored by the client; the migration
+  PATH_RESPONSE now carries SipHash-2-4(migrate_key, nonce) instead of the echoed
+  nonce, so a party that knows only the conn_id cannot pass the gate. SipHash is
+  added as small static functions, keeping the core free of a crypto-library
+  link. Scope: closes the move-the-session vector against an observer of a
+  mid-session datagram only; the general bearer-token trust remains a documented,
+  accepted contract (untrusted peers must use nc_crypto), stated in
+  docs/content/architecture/index.md and HARDEN/DESIGN-migration-key.md. The
+  falsifier was amended from a decorator-assumption to the runnable keyed-gate
+  check (harness h_core_migratekey.c). This closes the last open core row; the
+  remaining ledger work is the crypto decorator (phase 4 proper) and supply chain
+  (phase 5).
 - 2026-12-08, round 2 phase 3, H-014 at 98c5fe0: weak id/nonce fallback. FIXED
   in 98c5fe0: getrandom(2) is tried first on Linux so ids and path nonces come
   from the OS even where /dev is not mounted, and the last-resort mixer (reached

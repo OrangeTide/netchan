@@ -455,3 +455,36 @@ environment-dependent).
 
 This closes the last open core robustness row. Remaining in this surface:
 H-004 (HOLD, the plaintext-conn_id trust model, for a reader to judge).
+
+## Round 2 phase 4, H-004 (at 8e0f394)
+
+- H-004 (FIXED, 8e0f394): resolved by the owner's decision to key the migration
+  gate rather than rely on the decorator alone (the two options were: declare the
+  bearer model and lean on nc_crypto, or bind the gate to a secret; the owner
+  chose the second, with the nc_crypto requirement documented as a contract).
+
+  A per-connection 16-byte migration secret is minted by the server at
+  netchan_accept, carried once in CONNECT_ACCEPT (now 26 bytes), and stored by
+  the client. The migration challenge becomes a keyed proof: PATH_RESPONSE
+  carries SipHash-2-4(migrate_key, nonce) instead of the echoed nonce, and the
+  challenger adopts a candidate only when the proof matches the nonce it sent.
+  Both ends fail closed without a key. SipHash-2-4 is added as small static
+  functions so the core still links no crypto library. The nonce stays 8 bytes,
+  so only the accept frame grows. See HARDEN/DESIGN-migration-key.md.
+
+  Scope: this closes only the move-the-session vector, and only against a party
+  that saw a mid-session datagram but not the handshake (the secret rides the
+  accept in the clear). The general bearer-token trust in the conn_id remains and
+  is now a documented, accepted contract: untrusted deployments must run under
+  nc_crypto, which seals every datagram and authenticates the peer. The core
+  cannot verify the decorator is present, so the contract is stated in
+  docs/content/architecture/index.md, not enforced in code.
+
+  The original falsifier (sealed by nc_crypto, an attacker cannot adopt its
+  address) assumed option one. It is amended to the runnable check that the
+  keyed gate now provides: harness h_core_migratekey.c, verified discriminating
+  against the pre-fix raw-nonce echo.
+
+This closes the last open core row. The core surface has no open findings; the
+remaining ledger work is the crypto decorator (Phase 4) and supply chain
+(Phase 5).
