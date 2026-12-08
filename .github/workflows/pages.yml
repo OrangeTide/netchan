@@ -20,10 +20,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default. The deploy job alone gets pages: write and
+# id-token: write, so the build job, which also runs on pull_request, never
+# holds a deploy token.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # One deploy at a time. Do not cancel a run in flight: a half-finished deploy
 # would leave the live site inconsistent, so let it complete and queue the next.
@@ -40,9 +41,10 @@ jobs:
       # fetch-depth: 0 is load-bearing, not caution. The default shallow
       # checkout carries no tags, so `git describe` finds nothing and every
       # build would stamp the pages as a -dev commit even at a release tag.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install the renderers
         run: |
@@ -59,7 +61,7 @@ jobs:
         run: make -C docs check OUT="$GITHUB_WORKSPACE/_site"
 
       - name: Upload the page
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
 
@@ -69,10 +71,13 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Deploy
         id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

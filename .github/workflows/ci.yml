@@ -18,6 +18,9 @@ concurrency:
 env:
   # Pinned so a CI failure means the code changed, not the toolchain.
   OW_RELEASE: 2026-07-13-Build
+  # sha256 of ow-snapshot.tar.xz for that release, verified before extracting
+  # so a replaced upstream asset cannot slip a different compiler into CI.
+  OW_SHA256: 35e9c56ca93234ba0b8b596387815399317ea0548aeac1318f0674dca3921314
 
 jobs:
   # Cheap and independent of every toolchain, so it runs first and tells you
@@ -27,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       # shellcheck is preinstalled on the ubuntu runners, but the linter is
       # written to skip that check rather than fail when it is absent, so a
@@ -52,7 +55,7 @@ jobs:
           - os: macos-latest
             cc: gcc
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Build
         run: make -j"$(getconf _NPROCESSORS_ONLN)" CC=${{ matrix.cc }}
@@ -75,7 +78,7 @@ jobs:
       SAN_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1
       SAN_LDFLAGS: -fsanitize=address,undefined
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Build
         run: |
@@ -96,7 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Build the fuzzer
         run: |
@@ -119,7 +122,7 @@ jobs:
       # what lets the input become a regression test in tests/fuzz_corpus.
       - name: Save any crashing input
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: fuzz-crash
           path: |
@@ -151,7 +154,7 @@ jobs:
           - stem: keystore
             build: -Iauth -Isrc -Iidl -Ithird_party tests/fuzz_keystore.c auth/keystore.c third_party/monocypher.c
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Build the fuzzer
         run: |
@@ -167,7 +170,7 @@ jobs:
 
       - name: Save any crashing input
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: fuzz-crash-${{ matrix.stem }}
           path: |
@@ -181,7 +184,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       # The point of Makefile.simple: prove the core still builds and passes
       # with nothing but a compiler and an -I per directory.
@@ -254,7 +257,7 @@ jobs:
         netchan_test nc_crypto_test test_keystore test_nc_auth nc_ws_test
         test_microchan test_gnet test_game mcdemo
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       # Cross-compiling catches the compile errors, and wine runs the result,
       # which is what actually proves BCryptGenRandom and rand_s work rather
@@ -285,24 +288,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       # The snapshot is ~150 MB, so it is worth not fetching every run. The
       # key is the pinned release tag: a new tag misses and re-downloads.
       - name: Cache Open Watcom
         id: ow-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/open-watcom
-          key: open-watcom-${{ env.OW_RELEASE }}
+          # The digest is in the key, so a re-pin misses and re-downloads.
+          key: open-watcom-${{ env.OW_RELEASE }}-${{ env.OW_SHA256 }}
 
       - name: Install Open Watcom
         if: steps.ow-cache.outputs.cache-hit != 'true'
         run: |
           url=https://github.com/open-watcom/open-watcom-v2/releases/download
           mkdir -p ~/open-watcom
-          curl -fsSL "$url/$OW_RELEASE/ow-snapshot.tar.xz" \
-            | tar -xJ -C ~/open-watcom
+          curl -fsSL "$url/$OW_RELEASE/ow-snapshot.tar.xz" -o ow-snapshot.tar.xz
+          echo "$OW_SHA256  ow-snapshot.tar.xz" | sha256sum -c -
+          tar -xJf ow-snapshot.tar.xz -C ~/open-watcom
+          rm -f ow-snapshot.tar.xz
 
       # mc_ipx.c and plat_dos.c are real-mode 16-bit and never see a host
       # compiler, so this job is the only thing that checks them at all.
@@ -324,7 +330,7 @@ jobs:
 
       # There is no way to run these here, so keep them for someone with a
       # DOSBox to hand.
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: microchan-dos
           path: microchan/_dos/*.exe
@@ -335,7 +341,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
 
