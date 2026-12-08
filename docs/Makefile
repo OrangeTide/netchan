@@ -34,6 +34,13 @@ export SITE_TITLE SITE_TAGLINE SITE_URL SITE_VERSION
 HEADER  := ../src/netchan.h
 API_MD  := $(CONTENT)/api/index.md
 
+# The bindings reference is generated the same way from the language shim's
+# header, so the Lua and Pascal surface cannot drift from the shim either.
+BIND_HEADER := ../bindings/netchan_bind.h
+BIND_API_MD := $(CONTENT)/bindings-reference/index.md
+PASCAL_UNIT := ../bindings/pascal/netchan.pas
+LUA_MODULE  := ../bindings/lua/netchan_lua.c
+
 # The header is authoritative and git only refines it, so a tarball, a
 # vendored copy, or a checkout with no tags still produces a sane version.
 # At the tag, describe returns v0.8.0 and the suffix is empty. Past it, the
@@ -56,7 +63,7 @@ endif
 VERSION := $(BASE_VERSION)$(GIT_SUFFIX)
 SITE_VERSION := $(VERSION)
 
-SOURCES := $(shell find $(CONTENT) -name '*.md' 2>/dev/null) $(API_MD)
+SOURCES := $(shell find $(CONTENT) -name '*.md' 2>/dev/null) $(API_MD) $(BIND_API_MD)
 ASSETS  := $(shell find $(TEMPLATES) $(STATIC) -type f 2>/dev/null)
 
 # Diagram and plot sources render to an SVG beside themselves, which the page
@@ -105,7 +112,29 @@ $(API_MD): $(HEADER) gen-api.sh gen-api.awk
 	} > $@
 	@echo "==> $@ (netchan $(VERSION))"
 
-api: $(API_MD)
+api: $(API_MD) $(BIND_API_MD)
+
+# The bindings reference, generated from the shim header with the ncb_ prefix.
+# The Lua module and the Pascal unit both sit on this shim, so one generated
+# reference serves both; the guide page says how each language names them.
+$(BIND_API_MD): $(BIND_HEADER) gen-api.sh gen-api.awk
+	@mkdir -p $(dir $@)
+	@{ \
+	  echo '---'; \
+	  echo 'title: Bindings reference'; \
+	  echo 'weight: 19'; \
+	  echo 'abstract: Every function the language-binding shim exports, generated from bindings/netchan_bind.h so it cannot drift from the code.'; \
+	  echo 'category: manual'; \
+	  echo '---'; \
+	  echo; \
+	  echo 'Generated from `bindings/netchan_bind.h` for netchan $(VERSION), so it'; \
+	  echo 'cannot drift from the code. The Lua module and the Free Pascal unit both'; \
+	  echo 'sit on this shim, so every function here has a counterpart in each. The'; \
+	  echo '[bindings guide](../bindings/) shows how the two languages name them.'; \
+	  echo; \
+	  sh gen-api.sh $(BIND_HEADER) ncb; \
+	} > $@
+	@echo "==> $@ (netchan $(VERSION))"
 
 diagrams: $(DIAGRAMS)
 
@@ -150,6 +179,7 @@ feed:
 check: site
 	$(BIN)/check-site.sh $(OUT)
 	sh check-symbols.sh $(HEADER) $$(find $(OUT) -name "*.html")
+	sh check-bindings.sh $(BIND_HEADER) $(PASCAL_UNIT) $(LUA_MODULE)
 
 serve: site
 	$(BIN)/serve.sh -p $(PORT) $(OUT)

@@ -55,8 +55,12 @@ jobs:
       - name: Build
         run: make -C docs site OUT="$GITHUB_WORKSPACE/_site"
 
-      # Dead links, root-absolute paths, a missing .nojekyll, and any prose
-      # that names a netchan function the header no longer declares.
+      # Dead links, root-absolute paths, a missing .nojekyll, any prose that
+      # names a netchan function the header no longer declares, and any shim
+      # function the Lua or Pascal binding fails to cover. The bindings
+      # reference is generated from the shim header, so this guards both the
+      # generated page and the hand-written bindings beside it. No toolchain
+      # beyond awk is needed: the check reads the binding sources as text.
       - name: Check
         run: make -C docs check OUT="$GITHUB_WORKSPACE/_site"
 
