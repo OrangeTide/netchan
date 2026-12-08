@@ -13,7 +13,7 @@ ifneq ($(_TARGET_OS),Emscripten)
 EXECUTABLES += netchan_example
 netchan_example_DIR := $(ROOT)
 netchan_example_SRCS = netchan_example.c
-netchan_example_LIBS = netchan_core nc_udp
+netchan_example_LIBS = netchan_core nc_server nc_udp monocypher
 
 # Two processes, a socket, and a signal: the parts a unit test cannot reach.
 # The script takes the run command rather than a path so TESTWRAP survives.

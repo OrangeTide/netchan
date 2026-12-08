@@ -31,6 +31,17 @@ design and the arc.
   challenge datagram without a connection. A connecting client answers a
   challenge by resending its INIT with the cookie. The core only shuttles the
   cookie bytes; minting and checking them is the `nc_server` admission layer.
+- `nc_server`, a multi-peer front end in its own `server/` directory. A sibling
+  of the core like `discovery` and `nat`: it opens no socket and runs no timer,
+  so the application still owns the loop and feeds it datagrams. It routes a
+  datagram to the right peer, mints and checks the admission cookie so a cold
+  INIT is answered with a challenge and a spoofed-source flood allocates
+  nothing, pools its connections so there is no heap traffic once running, reaps
+  closed peers, and wraps `netchan_redirect` for handoff. The cookie is keyed
+  BLAKE2b over the peer address under a secret held one generation deep across a
+  rotation. The chat example is reworked onto it, replacing its hand-rolled
+  demux and accept loop. A new fuzz target, `fuzz_server_admit`, drives the
+  admission surface. No wire change for this layer.
 
 ### Changed
 

@@ -1309,18 +1309,36 @@ netchan_cfg_default(struct netchan_cfg *cfg)
  * Public API -- Connection lifecycle
  ****************************************************************/
 
-struct netchan_conn *
-netchan_open(int server)
+/* Initialise a connection in place, for both a fresh allocation and a reset of
+ * a pooled one. Everything a connection owns is inside this block (the channel
+ * pool, the buffer pool, every queue), so a memset clears it with nothing to
+ * free, which is what lets nc_server recycle a slot without touching the heap. */
+static void
+conn_init(struct netchan_conn *c, int server)
 {
-    struct netchan_conn *c = calloc(1, sizeof(*c));
-    if (!c) return NULL;
+    memset(c, 0, sizeof(*c));
     c->server = server;
     c->state = NETCHAN_STATE_NEW;
     c->next_chan_id = server ? 1 : 0;
     c->rtt_ms = 100;
     pool_init(c);
     netchan_cfg_default(&c->cfg);
+}
+
+struct netchan_conn *
+netchan_open(int server)
+{
+    struct netchan_conn *c = calloc(1, sizeof(*c));
+    if (!c) return NULL;
+    conn_init(c, server);
     return c;
+}
+
+void
+netchan_reset(struct netchan_conn *c, int server)
+{
+    if (c)
+        conn_init(c, server);
 }
 
 void
@@ -1457,6 +1475,25 @@ netchan_peek_id(const void *pkt, size_t len)
     const uint8_t *p = pkt;
     if (len < NC_HDR_INIT_SIZE) return 0;
     return rd32(p + 1);
+}
+
+int
+netchan_peek_cookie(const void *pkt, size_t len, uint8_t *out, size_t outmax)
+{
+    const uint8_t *p = pkt;
+    uint8_t clen;
+
+    if (len < NC_HDR_INIT_SIZE) return NETCHAN_ERR;
+    if (!(p[0] & NC_PKT_FLAG_INIT)) return NETCHAN_ERR;
+    p += NC_HDR_INIT_SIZE;
+    len -= NC_HDR_INIT_SIZE;
+    if (len < 7 || p[0] != NC_FRAME_CONNECT_INIT) return NETCHAN_ERR;
+    clen = p[6];
+    if (len < (size_t)(7 + clen)) return NETCHAN_ERR;
+    if (clen > outmax) return NETCHAN_ERR;
+    if (clen)
+        memcpy(out, p + 7, clen);
+    return (int)clen;   /* 0 means a cold INIT: a well-formed INIT with no cookie */
 }
 
 int

@@ -180,6 +180,17 @@ int netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
 int netchan_build_cookie_challenge(void *buf, size_t buflen, uint32_t client_id,
                                    const uint8_t *cookie, size_t cookie_len);
 
+/** Read the cookie out of a CONNECT_INIT datagram, for an admission layer that
+ * must decide before allocating a connection. Returns the cookie length (0 for
+ * a well-formed cold INIT with no cookie), copying up to outmax bytes into out,
+ * or NETCHAN_ERR if the datagram is not a CONNECT_INIT or is malformed. */
+int netchan_peek_cookie(const void *pkt, size_t len, uint8_t *out, size_t outmax);
+
+/** Re-initialise a connection object in place so a pool can reuse it without
+ * freeing and re-allocating. Equivalent to the state of a fresh netchan_open,
+ * on memory the caller still owns. */
+void netchan_reset(struct netchan_conn *c, int server);
+
 /****************************************************************
  * Packet I/O -- application owns the UDP socket
  ****************************************************************/

@@ -15,6 +15,7 @@
  */
 
 #include "netchan.h"
+#include "nc_server.h"
 #include "nc_udp.h"
 
 #include <stdio.h>
@@ -94,25 +95,57 @@ flush_sends(int fd, struct netchan_conn *conn)
 
 /*-------------------------------------------------------------
  * Server: accept up to MAX_PEERS clients, broadcast messages
+ *
+ * The demux, the cookie admission, the fixed pool of connections, and the
+ * reaping of closed peers all live in nc_server now. What stays here is the
+ * application's own per-peer state: a display name and the send channel this
+ * server pushes broadcasts down. That table is keyed by the conn pointer
+ * nc_server hands back with every event.
  *-------------------------------------------------------------*/
 
 struct peer {
-    struct netchan_conn *conn;
-    struct netchan_chan  *recv_ch; /* their send channel (our receive) */
-    struct netchan_chan  *send_ch; /* our send channel to them */
+    struct netchan_conn *conn;     /* the identity nc_server gives us */
+    struct netchan_chan *send_ch;  /* our send channel to them */
     char name[MSG_MAX];
-    int  active;
 };
 
+/* Send every datagram the server has queued: cookie challenges first, then
+ * each peer's own output. */
 static void
-server_broadcast(int fd, struct peer peers[], int from,
+flush_server(int fd, struct nc_server *srv)
+{
+    uint8_t buf[2048];
+    struct nc_addr dst = {0};
+
+    for (;;) {
+        struct sockaddr_storage ss;
+        socklen_t sl;
+        size_t n = nc_server_send_next(srv, buf, sizeof(buf), &dst, now_ms());
+
+        if (n == 0) break;
+        sl = nc_udp_to_sockaddr(&dst, &ss);
+        if (sl == 0) continue;
+        sendto(fd, buf, n, 0, (struct sockaddr *)&ss, sl);
+    }
+}
+
+static struct peer *
+peer_of(struct peer peers[], struct netchan_conn *conn)
+{
+    for (int i = 0; i < MAX_PEERS; i++)
+        if (peers[i].conn == conn)
+            return &peers[i];
+    return NULL;
+}
+
+static void
+server_broadcast(struct peer peers[], struct netchan_conn *from,
                  const char *text, size_t len)
 {
     for (int i = 0; i < MAX_PEERS; i++) {
-        if (!peers[i].active || !peers[i].send_ch || i == from)
+        if (!peers[i].conn || !peers[i].send_ch || peers[i].conn == from)
             continue;
         netchan_chan_write(peers[i].send_ch, text, len);
-        flush_sends(fd, peers[i].conn);
     }
 }
 
@@ -120,14 +153,22 @@ static void
 run_server(void)
 {
     int fd = udp_socket(SERVER_PORT);
+    struct nc_server_cfg cfg;
+    struct nc_server *srv;
     struct peer peers[MAX_PEERS] = {{0}};
+
+    nc_server_cfg_default(&cfg);
+    cfg.max_peers = MAX_PEERS;
+    srv = nc_server_create(&cfg);
+    if (!srv) { fprintf(stderr, "nc_server_create failed\n"); exit(1); }
 
     printf("server listening on 127.0.0.1:%d (max %d peers)\n",
            SERVER_PORT, MAX_PEERS);
 
     while (running) {
-        /* poll the socket with a short timeout for the tick loop */
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        struct netchan_conn *conn;
+        struct netchan_event ev;
         int ret = poll(&pfd, 1, TICK_MS);
 
         if (ret > 0 && (pfd.revents & POLLIN)) {
@@ -135,141 +176,83 @@ run_server(void)
             struct sockaddr_storage from;
             struct nc_addr naddr;
             socklen_t fromlen = sizeof(from);
-            uint32_t id;
             ssize_t n;
-            int slot = -1;
 
             n = recvfrom(fd, pkt, sizeof(pkt), 0,
                          (struct sockaddr *)&from, &fromlen);
-            if (n <= 0) goto service;
-
-            nc_udp_from_sockaddr(&naddr, (struct sockaddr *)&from, fromlen);
-
-            /*
-             * Demux: peek the connection ID to find which peer
-             * this packet belongs to. ID 0 means a new connection.
-             */
-            id = netchan_peek_id(pkt, (size_t)n);
-
-            for (int i = 0; i < MAX_PEERS; i++) {
-                if (peers[i].active && netchan_id(peers[i].conn) == id) {
-                    slot = i;
-                    break;
-                }
-            }
-
-            if (slot >= 0) {
-                /* existing peer */
-                netchan_feed(peers[slot].conn, pkt, (size_t)n, &naddr, now_ms());
-            } else {
-                /* new connection attempt: find a free slot */
-                for (int i = 0; i < MAX_PEERS; i++) {
-                    if (!peers[i].active) {
-                        slot = i;
-                        break;
-                    }
-                }
-                if (slot < 0) {
-                    printf("server: full, rejecting connection\n");
-                    goto service;
-                }
-                peers[slot].conn = netchan_open(1);
-                netchan_feed(peers[slot].conn, pkt, (size_t)n, &naddr, now_ms());
-                netchan_accept(peers[slot].conn);
-                peers[slot].active = 1;
-                snprintf(peers[slot].name, sizeof(peers[slot].name),
-                         "peer-%d", slot);
-                printf("server: peer %d connecting\n", slot);
-                flush_sends(fd, peers[slot].conn);
+            if (n > 0) {
+                /* One call routes to the right peer, admits a cookie-bearing
+                 * newcomer, or answers a cold INIT with a challenge and takes
+                 * no slot. */
+                nc_udp_from_sockaddr(&naddr, (struct sockaddr *)&from,
+                                     fromlen);
+                nc_server_feed(srv, pkt, (size_t)n, &naddr, now_ms());
             }
         }
 
-service:
-        /* service timers and process events for all peers */
-        for (int i = 0; i < MAX_PEERS; i++) {
-            struct netchan_event ev;
-            int gone = 0;       /* the slot was closed inside the loop */
+        nc_server_service(srv, now_ms());
 
-            if (!peers[i].active) continue;
+        while (nc_server_poll(srv, &conn, &ev)) {
+            struct peer *p = peer_of(peers, conn);
 
-            netchan_service(peers[i].conn, now_ms());
-            flush_sends(fd, peers[i].conn);
+            switch (ev.type) {
+            case NETCHAN_EV_CONNECTED: {
+                /* A new peer took a slot. Record it and open the channel we
+                 * push broadcasts down. */
+                struct peer *slot = peer_of(peers, NULL);
 
-            while (!gone && netchan_poll(peers[i].conn, &ev)) {
-                switch (ev.type) {
-                case NETCHAN_EV_CONNECTED:
-                    printf("server: peer %d connected\n", i);
-                    /* open a send channel to push broadcast messages */
-                    peers[i].send_ch = netchan_chan_open(
-                        peers[i].conn, NETCHAN_RELIABLE,
-                        NETCHAN_DIR_SEND, "chat");
-                    flush_sends(fd, peers[i].conn);
-                    break;
-
-                case NETCHAN_EV_CHAN_OPEN:
-                    /* the client opened a channel; use it to receive */
-                    peers[i].recv_ch = ev.ch;
-                    break;
-
-                case NETCHAN_EV_DATA: {
-                    char buf[MSG_MAX], out[MSG_MAX];
-                    int rd, outlen;
-
-                    rd = netchan_chan_read(ev.ch, buf, sizeof(buf) - 1);
-                    if (rd <= 0) break;
-                    buf[rd] = '\0';
-
-                    /* first message is the client's name */
-                    if (strcmp(peers[i].name, buf) != 0 &&
-                        peers[i].name[0] == 'p') {
-                        snprintf(peers[i].name, sizeof(peers[i].name),
-                                 "%s", buf);
-                        printf("server: peer %d is \"%s\"\n", i,
-                               peers[i].name);
-                        break;
-                    }
-
-                    printf("[%s] %s\n", peers[i].name, buf);
-
-                    /* format and broadcast to other peers */
-                    outlen = snprintf(out, sizeof(out), "[%s] %s",
-                                      peers[i].name, buf);
-                    server_broadcast(fd, peers, i, out, (size_t)outlen);
-                    break;
-                }
-
-                case NETCHAN_EV_DISCONNECTED:
-                    printf("server: peer %d (\"%s\") disconnected\n",
-                           i, peers[i].name);
-                    netchan_close(peers[i].conn);
-                    memset(&peers[i], 0, sizeof(peers[i]));
-                    /* The connection is freed and the slot is zeroed, so
-                     * there is nothing left to poll and the loop condition
-                     * would read the NULL it just wrote. */
-                    gone = 1;
-                    break;
-                }
+                if (!slot) break;   /* cannot happen: pool sized to MAX_PEERS */
+                slot->conn = conn;
+                snprintf(slot->name, sizeof(slot->name), "peer-%d",
+                         (int)(slot - peers));
+                slot->send_ch = netchan_chan_open(conn, NETCHAN_RELIABLE,
+                                                  NETCHAN_DIR_SEND, "chat");
+                printf("server: %s connected\n", slot->name);
+                break;
             }
 
-            /* periodically print stats */
-            if (peers[i].active) {
-                struct netchan_conn_stats cs;
-                netchan_conn_stats(peers[i].conn, &cs);
-                /* stats available: cs.rtt_ms, cs.pkts_sent, etc. */
-                (void)cs;
+            case NETCHAN_EV_CHAN_OPEN:
+                /* the client opened its channel; nothing to store, we read
+                 * from ev.ch when data arrives */
+                break;
+
+            case NETCHAN_EV_DATA: {
+                char buf[MSG_MAX], out[MSG_MAX];
+                int rd, outlen;
+
+                if (!p) break;
+                rd = netchan_chan_read(ev.ch, buf, sizeof(buf) - 1);
+                if (rd <= 0) break;
+                buf[rd] = '\0';
+
+                /* first message is the client's name */
+                if (p->name[0] == 'p' && strcmp(p->name, buf) != 0) {
+                    snprintf(p->name, sizeof(p->name), "%s", buf);
+                    printf("server: peer is \"%s\"\n", p->name);
+                    break;
+                }
+
+                printf("[%s] %s\n", p->name, buf);
+                outlen = snprintf(out, sizeof(out), "[%s] %s", p->name, buf);
+                server_broadcast(peers, conn, out, (size_t)outlen);
+                break;
+            }
+
+            case NETCHAN_EV_DISCONNECTED:
+                /* nc_server reaps the connection; we only drop our own
+                 * record of it. */
+                if (p) {
+                    printf("server: %s disconnected\n", p->name);
+                    memset(p, 0, sizeof(*p));
+                }
+                break;
             }
         }
+
+        flush_server(fd, srv);
     }
 
-    /* clean up: tell each connected peer the server is going away before
-     * dropping its connection, rather than leaving it to time out. */
-    for (int i = 0; i < MAX_PEERS; i++) {
-        if (peers[i].active) {
-            netchan_disconnect(peers[i].conn);
-            flush_sends(fd, peers[i].conn);
-            netchan_close(peers[i].conn);
-        }
-    }
+    nc_server_destroy(srv);
     close(fd);
     printf("server: shutdown\n");
 }

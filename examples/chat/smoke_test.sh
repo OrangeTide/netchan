@@ -91,9 +91,9 @@ SRV_PID=
 
 for pattern in \
     'server listening' \
-    'peer 0 connected' \
-    'peer 0 is "tester"' \
-    'peer 0 ("tester") disconnected' \
+    'peer-0 connected' \
+    'peer is "tester"' \
+    'tester disconnected' \
     'server: shutdown'
 do
     grep -qF "$pattern" "$WORK/srv.log" || fail "no \"$pattern\" from the server"

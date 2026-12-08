@@ -176,4 +176,36 @@ $(test_keystore_RUN)
 endef
 TEST_TARGETS += test_keystore
 
+# --- the multi-peer server layer: admission, demux, reap, capacity ---
+# Socketless like the core tests: a plain core connection stands in for a
+# client and the two halves are pumped in one process. It links nc_server, so
+# it follows that layer out of a wasm build.
+EXECUTABLES += nc_server_test
+nc_server_test_DIR := $(ROOT)
+nc_server_test_SRCS = nc_server_test.c
+nc_server_test_LIBS = nc_server netchan_core monocypher
+define nc_server_test_TESTCMD
+$(nc_server_test_RUN)
+endef
+TEST_TARGETS += nc_server_test
+
+# --- the server admission surface, replaying its checked-in corpus ---
+# Same FUZZ_STANDALONE shape as fuzz_netchan_feed: a main() feeds each corpus
+# file to the entry point libFuzzer drives, so a crash the fuzzer once found
+# stays in the tree as a regression test. To fuzz for real:
+#
+#   clang -fsanitize=fuzzer,address,undefined -Isrc -Iserver \
+#       tests/fuzz_server_admit.c server/nc_server.c src/netchan.c \
+#       third_party/monocypher/monocypher.c -o fuzz_admit
+#   ./fuzz_admit tests/fuzz_server_corpus
+EXECUTABLES += fuzz_server_admit
+fuzz_server_admit_DIR := $(ROOT)
+fuzz_server_admit_SRCS = fuzz_server_admit.c
+fuzz_server_admit_LIBS = nc_server netchan_core monocypher
+fuzz_server_admit_CPPFLAGS = -DFUZZ_STANDALONE
+define fuzz_server_admit_TESTCMD
+$(fuzz_server_admit_RUN) $(fuzz_server_admit_DIR)fuzz_server_corpus/*
+endef
+TEST_TARGETS += fuzz_server_admit
+
 endif
