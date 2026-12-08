@@ -198,6 +198,34 @@ section("reach", function()
 end)
 
 ---------------------------------------------------------------------------
+-- 1e. WebSocket codec: handshake round trip, then a framed message
+---------------------------------------------------------------------------
+
+section("ws", function()
+    local key = string.rep("\5", 16)
+    local request, expect = nc.ws_client_request("example.com", "/ws", key)
+    check(type(request) == "string" and #request > 0,
+          "client built an upgrade request")
+
+    local response = nc.ws_accept(request)
+    check(type(response) == "string" and #response > 0,
+          "server accepted the upgrade")
+    check(nc.ws_client_verify(response, expect) == true,
+          "client verified the server reply")
+
+    local payload = "a netchan datagram"
+    local frame = nc.ws_frame_build(nc.WS_BINARY, payload, "\1\2\3\4")
+    check(#frame > 0, "client built a masked binary frame")
+
+    local got, opcode, fin, consumed = nc.ws_frame_parse(frame, nc.WS_SERVER)
+    check(got == payload, "the unmasked payload matches what was sent")
+    check(opcode == nc.WS_BINARY and fin == 1, "it is a final binary frame")
+    check(consumed == #frame, "the whole frame was consumed")
+
+    check(nc.ws_frame_parse("\130") == nil, "a partial frame needs more bytes")
+end)
+
+---------------------------------------------------------------------------
 -- 2. Crypto: two roles, handshake, seal and open both ways
 ---------------------------------------------------------------------------
 

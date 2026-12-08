@@ -427,6 +427,56 @@ begin
   ncb_reach_free(sB);
 end;
 
+{ ---- 8. WebSocket: handshake round trip, then a framed message ---- }
+
+procedure WsDemo;
+var
+  key: array[0..NCB_WS_KEY_LEN - 1] of cuint8;
+  expect: array[0..NCB_WS_ACCEPT_LEN - 1] of AnsiChar;
+  req, resp: array[0..1023] of AnsiChar;
+  reqLen, respLen, frameLen, parsed: clong;
+  frame: array[0..255] of cuint8;
+  mask: array[0..3] of cuint8;
+  payload, got: RawByteString;
+  opcode, fin: cint;
+  payOff, payLen: csize_t;
+  i: longint;
+begin
+  writeln('8. websocket: handshake round trip, then a framed message');
+
+  { Client builds the upgrade request and the accept value it expects back. }
+  for i := 0 to NCB_WS_KEY_LEN - 1 do
+    key[i] := i + 1;
+  reqLen := ncb_ws_client_request(@req[0], csize_t(SizeOf(req)), 'example.com',
+                                  '/ws', @key[0], @expect[0]);
+  Check(reqLen > 0, 'client built an upgrade request');
+
+  { Server accepts it and writes the 101 response. }
+  respLen := ncb_ws_accept(@req[0], csize_t(reqLen), @resp[0], csize_t(SizeOf(resp)));
+  Check(respLen > 0, 'server accepted the upgrade');
+
+  { Client verifies the reply against the value it kept. }
+  Check(ncb_ws_client_verify(@resp[0], csize_t(respLen), @expect[0]) = 1,
+        'client verified the server reply');
+
+  { Client masks one binary frame; the server parses and unmasks it. }
+  payload := 'a netchan datagram';
+  for i := 0 to 3 do
+    mask[i] := (i + 1) * 17;
+  frameLen := ncb_ws_frame_build(@frame[0], csize_t(SizeOf(frame)), NCB_WS_BINARY,
+                                 Pointer(payload), csize_t(Length(payload)), @mask[0]);
+  Check(frameLen > 0, 'client built a masked binary frame');
+
+  parsed := ncb_ws_frame_parse(@frame[0], csize_t(frameLen), NCB_WS_SERVER,
+                               @opcode, @fin, @payOff, @payLen);
+  Check(parsed = frameLen, 'server parsed the whole frame');
+  Check((opcode = NCB_WS_BINARY) and (fin = 1), 'it is a final binary frame');
+  SetLength(got, payLen);
+  if payLen > 0 then
+    Move(frame[payOff], got[1], payLen);
+  Check(got = payload, 'the unmasked payload matches what was sent');
+end;
+
 { ---- Main ---- }
 
 begin
@@ -443,11 +493,12 @@ begin
   SizingDemo;
   NatDemo;
   ReachDemo;
+  WsDemo;
 
   writeln;
   if failures > 0 then begin
     writeln(failures, ' check(s) failed');
     Halt(1);
   end;
-  writeln('ok: core, crypto, beacon, auth, sizing, nat and reach checks passed');
+  writeln('ok: core, crypto, beacon, auth, sizing, nat, reach and ws checks passed');
 end.

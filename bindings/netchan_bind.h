@@ -513,4 +513,61 @@ long ncb_reach_build(void *out, size_t outlen, const ncb_reach *s, int kind);
  * for anything else. The source address is read from the socket, not here. */
 int  ncb_reach_parse(const ncb_reach *s, const void *pkt, size_t len);
 
+/****************************************************************
+ * WebSocket -- a dependency-free RFC 6455 codec
+ *
+ * Transport plumbing for carrying datagrams over a browser-reachable pipe:
+ * one binary message holds one netchan packet. The codec is stateless and
+ * holds no handle. These sit on nc_ws.h. The handshake calls are tri-state:
+ * a positive value means the exchange completed, 0 means more bytes are
+ * needed, and NCB_ERR means the block is bad.
+ ****************************************************************/
+
+/* Opcodes, role flag, and buffer sizes, mirrored from nc_ws.h. */
+#define NCB_WS_CONT    0x0
+#define NCB_WS_TEXT    0x1
+#define NCB_WS_BINARY  0x2
+#define NCB_WS_CLOSE   0x8
+#define NCB_WS_PING    0x9
+#define NCB_WS_PONG    0xA
+#define NCB_WS_SERVER  0x01u
+#define NCB_WS_KEY_LEN     16
+#define NCB_WS_ACCEPT_LEN  32
+
+/** Server handshake. Inspect an accumulated request; on a valid upgrade write
+ * the 101 response into resp and return its length. Returns 0 when the headers
+ * are incomplete, or NCB_ERR when they are complete but not a WebSocket
+ * upgrade. */
+long ncb_ws_accept(const char *req, size_t req_len, char *resp, size_t resp_cap);
+
+/** Client handshake. Build a GET upgrade request for host and path using the
+ * 16 random key bytes, and write the Sec-WebSocket-Accept value the server
+ * must echo into expect (NCB_WS_ACCEPT_LEN bytes). Returns the request length,
+ * or 0 if it does not fit. */
+long ncb_ws_client_request(char *buf, size_t cap, const char *host,
+                           const char *path, const uint8_t *key16,
+                           char *expect);
+
+/** Verify a server reply. Returns 1 when complete and the accept value matches
+ * expect, 0 when the headers are incomplete, or NCB_ERR when rejected. */
+int  ncb_ws_client_verify(const char *resp, size_t len, const char *expect);
+
+/** Parse one frame from the front of buf (which must be writable: a masked
+ * payload is unmasked in place). flags selects the role (NCB_WS_SERVER reads
+ * masked client frames). Returns the bytes the frame occupies, 0 if a whole
+ * frame is not present yet, or NCB_ERR on a protocol error. On success the
+ * out-params describe the frame and payload_off is the payload's offset in
+ * buf. Any out-param may be NULL. */
+long ncb_ws_frame_parse(uint8_t *buf, size_t len, unsigned flags,
+                        int *opcode, int *fin,
+                        size_t *payload_off, size_t *payload_len);
+
+/** Build one FIN frame carrying payload with the given opcode into out. If
+ * mask4 is non-NULL the payload is masked with those four bytes (a client must
+ * mask, a server must not). Returns the total frame length, or 0 if it does
+ * not fit. */
+long ncb_ws_frame_build(uint8_t *out, size_t cap, int opcode,
+                        const void *payload, size_t payload_len,
+                        const uint8_t *mask4);
+
 #endif /* NETCHAN_BIND_H */

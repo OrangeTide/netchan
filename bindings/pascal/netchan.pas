@@ -178,6 +178,17 @@ const
   NCB_REACH_ROLE_SERVER = 1;
   NCB_REACH_PACKET_LEN  = 16;
 
+  { WebSocket codec (nc_ws.h via the shim) }
+  NCB_WS_CONT       = $0;
+  NCB_WS_TEXT       = $1;
+  NCB_WS_BINARY     = $2;
+  NCB_WS_CLOSE      = $8;
+  NCB_WS_PING       = $9;
+  NCB_WS_PONG       = $A;
+  NCB_WS_SERVER     = $01;
+  NCB_WS_KEY_LEN    = 16;
+  NCB_WS_ACCEPT_LEN = 32;
+
 { ---- Callback types ---- }
 
 type
@@ -436,6 +447,14 @@ function ncb_reach_role(s: TNcbReach): cint; cdecl; external NETCHAN_C_LIB name 
 procedure ncb_reach_peer(s: TNcbReach; out_: TNcbAddr); cdecl; external NETCHAN_C_LIB name 'ncb_reach_peer';
 function ncb_reach_build(out_: Pointer; outlen: csize_t; s: TNcbReach; kind: cint): clong; cdecl; external NETCHAN_C_LIB name 'ncb_reach_build';
 function ncb_reach_parse(s: TNcbReach; pkt: Pointer; len: csize_t): cint; cdecl; external NETCHAN_C_LIB name 'ncb_reach_parse';
+
+{ ---- WebSocket codec ---- }
+
+function ncb_ws_accept(req: PAnsiChar; req_len: csize_t; resp: PAnsiChar; resp_cap: csize_t): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_accept';
+function ncb_ws_client_request(buf: PAnsiChar; cap: csize_t; host: PAnsiChar; path: PAnsiChar; key16: PByte; expect: PAnsiChar): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_client_request';
+function ncb_ws_client_verify(resp: PAnsiChar; len: csize_t; expect: PAnsiChar): cint; cdecl; external NETCHAN_C_LIB name 'ncb_ws_client_verify';
+function ncb_ws_frame_parse(buf: PByte; len: csize_t; flags: cuint; opcode: Pointer; fin: Pointer; payload_off: Pointer; payload_len: Pointer): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_frame_parse';
+function ncb_ws_frame_build(out_: PByte; cap: csize_t; opcode: cint; payload: Pointer; payload_len: csize_t; mask4: PByte): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_frame_build';
 
 { ---- Helpers: addresses ---- }
 

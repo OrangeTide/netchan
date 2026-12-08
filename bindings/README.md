@@ -34,8 +34,10 @@ service discovery
 (`nc_beacon`), the key and password files (`keystore`), the login
 conversation (`nc_auth`, both sides, including forms and stream framing), the
 NAT helpers (`nc_nat`: a STUN binding request and reply, and the room code
-codec), and hole punching (`nc_reach`: a session derived from two public
-addresses, then the punch and punch-ack packets).
+codec), hole punching (`nc_reach`: a session derived from two public
+addresses, then the punch and punch-ack packets), and the WebSocket codec
+(`nc_ws`: the RFC 6455 handshake and frame framing that carries datagrams
+over a browser-reachable pipe).
 
 The application still owns its socket. The core API takes datagrams in
 through `feed` and hands them out through `send_next`, exactly as it does

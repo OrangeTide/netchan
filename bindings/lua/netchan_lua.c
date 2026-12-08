@@ -807,6 +807,140 @@ l_roomcode_decode(lua_State *L)
     return 1;
 }
 
+/* ---- WebSocket codec ---- */
+
+/* ws_accept(req): the 101 response string on a valid upgrade, nil when the
+ * request headers are incomplete, or false when it is not an upgrade. */
+static int
+l_ws_accept(lua_State *L)
+{
+    size_t req_len;
+    const char *req = luaL_checklstring(L, 1, &req_len);
+    char resp[512];
+    long n = ncb_ws_accept(req, req_len, resp, sizeof(resp));
+
+    if (n > 0)
+        lua_pushlstring(L, resp, (size_t)n);
+    else if (n == 0)
+        lua_pushnil(L);
+    else
+        lua_pushboolean(L, 0);
+    return 1;
+}
+
+/* ws_client_request(host, path, key16): the upgrade request and the accept
+ * value to expect back, or nil if the request does not fit. key16 is 16
+ * bytes. */
+static int
+l_ws_client_request(lua_State *L)
+{
+    const char *host = luaL_checkstring(L, 1);
+    const char *path = luaL_checkstring(L, 2);
+    size_t keylen;
+    const char *key = luaL_checklstring(L, 3, &keylen);
+    char buf[512];
+    char expect[NCB_WS_ACCEPT_LEN];
+    long n;
+
+    if (keylen != NCB_WS_KEY_LEN)
+        return luaL_error(L, "netchan: websocket key must be %d bytes",
+                          NCB_WS_KEY_LEN);
+    n = ncb_ws_client_request(buf, sizeof(buf), host, path,
+                              (const uint8_t *)key, expect);
+    if (n <= 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, buf, (size_t)n);
+    lua_pushstring(L, expect);
+    return 2;
+}
+
+/* ws_client_verify(resp, expect): true when the reply is complete and
+ * matches, nil when incomplete, or false when rejected. */
+static int
+l_ws_client_verify(lua_State *L)
+{
+    size_t len;
+    const char *resp = luaL_checklstring(L, 1, &len);
+    const char *expect = luaL_checkstring(L, 2);
+    int r = ncb_ws_client_verify(resp, len, expect);
+
+    if (r == 1)
+        lua_pushboolean(L, 1);
+    else if (r == 0)
+        lua_pushnil(L);
+    else
+        lua_pushboolean(L, 0);
+    return 1;
+}
+
+/* ws_frame_build(opcode, payload[, mask4]): one FIN frame as a string. When
+ * mask4 (4 bytes) is given the payload is masked. */
+static int
+l_ws_frame_build(lua_State *L)
+{
+    int opcode = luaL_checkint(L, 1);
+    size_t plen;
+    const char *payload = luaL_checklstring(L, 2, &plen);
+    const char *mask = NULL;
+    size_t masklen = 0;
+    uint8_t *out;
+    long n;
+
+    if (!lua_isnoneornil(L, 3)) {
+        mask = luaL_checklstring(L, 3, &masklen);
+        if (masklen != 4)
+            return luaL_error(L, "netchan: websocket mask must be 4 bytes");
+    }
+    out = malloc(plen + 16);
+    if (!out)
+        return luaL_error(L, "netchan: out of memory");
+    n = ncb_ws_frame_build(out, plen + 16, opcode, payload, plen,
+                           (const uint8_t *)mask);
+    if (n <= 0) {
+        free(out);
+        return luaL_error(L, "netchan: could not build a websocket frame");
+    }
+    lua_pushlstring(L, (const char *)out, (size_t)n);
+    free(out);
+    return 1;
+}
+
+/* ws_frame_parse(buf[, flags]): payload, opcode, fin, consumed on a whole
+ * frame; nil when more bytes are needed; false on a protocol error. */
+static int
+l_ws_frame_parse(lua_State *L)
+{
+    size_t len;
+    const char *buf = luaL_checklstring(L, 1, &len);
+    unsigned flags = (unsigned)luaL_optinteger(L, 2, 0);
+    uint8_t *copy;
+    int opcode = 0, fin = 0;
+    size_t off = 0, plen = 0;
+    long n;
+
+    copy = malloc(len ? len : 1);
+    if (!copy)
+        return luaL_error(L, "netchan: out of memory");
+    memcpy(copy, buf, len);
+    n = ncb_ws_frame_parse(copy, len, flags, &opcode, &fin, &off, &plen);
+    if (n <= 0) {
+        free(copy);
+        if (n == 0)
+            lua_pushnil(L);
+        else
+            lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushlstring(L, (const char *)copy + off, plen);
+    lua_pushinteger(L, opcode);
+    lua_pushinteger(L, fin);
+    lua_pushinteger(L, n);
+    free(copy);
+    return 4;
+}
+
 static int
 l_cfg(lua_State *L)
 {
@@ -3073,6 +3207,11 @@ static const luaL_Reg module_funcs[] = {
     { "roomcode_encode", l_roomcode_encode },
     { "roomcode_decode", l_roomcode_decode },
     { "reach", l_reach },
+    { "ws_accept", l_ws_accept },
+    { "ws_client_request", l_ws_client_request },
+    { "ws_client_verify", l_ws_client_verify },
+    { "ws_frame_build", l_ws_frame_build },
+    { "ws_frame_parse", l_ws_frame_parse },
     { NULL, NULL },
 };
 
@@ -3147,6 +3286,13 @@ static const struct int_const module_consts[] = {
     { "REACH_PUNCH_ACK", NCB_REACH_PUNCH_ACK },
     { "REACH_ROLE_CLIENT", NCB_REACH_ROLE_CLIENT },
     { "REACH_ROLE_SERVER", NCB_REACH_ROLE_SERVER },
+    { "WS_CONT", NCB_WS_CONT },
+    { "WS_TEXT", NCB_WS_TEXT },
+    { "WS_BINARY", NCB_WS_BINARY },
+    { "WS_CLOSE", NCB_WS_CLOSE },
+    { "WS_PING", NCB_WS_PING },
+    { "WS_PONG", NCB_WS_PONG },
+    { "WS_SERVER", NCB_WS_SERVER },
 };
 
 /****************************************************************

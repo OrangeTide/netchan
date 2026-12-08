@@ -19,6 +19,7 @@
 #include "keystore.h"
 #include "nc_nat.h"
 #include "nc_reach.h"
+#include "nc_ws.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1791,4 +1792,57 @@ ncb_reach_parse(const ncb_reach *s, const void *pkt, size_t len)
     if (!s)
         return NCB_ERR;
     return nc_reach_parse(&s->r, pkt, len);
+}
+
+/****************************************************************
+ * WebSocket -- RFC 6455 framing and handshake
+ ****************************************************************/
+
+long
+ncb_ws_accept(const char *req, size_t req_len, char *resp, size_t resp_cap)
+{
+    return nc_ws_accept(req, req_len, resp, resp_cap);
+}
+
+long
+ncb_ws_client_request(char *buf, size_t cap, const char *host,
+                      const char *path, const uint8_t *key16, char *expect)
+{
+    return (long)nc_ws_client_request(buf, cap, host, path, key16, expect);
+}
+
+int
+ncb_ws_client_verify(const char *resp, size_t len, const char *expect)
+{
+    return nc_ws_client_verify(resp, len, expect);
+}
+
+long
+ncb_ws_frame_parse(uint8_t *buf, size_t len, unsigned flags,
+                   int *opcode, int *fin,
+                   size_t *payload_off, size_t *payload_len)
+{
+    struct nc_ws_frame f;
+    long n = nc_ws_frame_parse(buf, len, &f, flags);
+
+    if (n > 0) {
+        if (opcode)
+            *opcode = f.opcode;
+        if (fin)
+            *fin = f.fin;
+        if (payload_off)
+            *payload_off = (size_t)(f.payload - buf);
+        if (payload_len)
+            *payload_len = f.payload_len;
+    }
+    return n;
+}
+
+long
+ncb_ws_frame_build(uint8_t *out, size_t cap, int opcode,
+                   const void *payload, size_t payload_len,
+                   const uint8_t *mask4)
+{
+    return (long)nc_ws_frame_build(out, cap, opcode, payload, payload_len,
+                                   mask4);
 }
