@@ -165,6 +165,7 @@ nc_ms_since(uint32_t now_ms, uint32_t stamp)
  *   - Windows: rand_s, which draws from the OS pool.
  *   - Linux: getrandom(2), which works even where /dev is not mounted, then
  *     /dev/urandom as a second try for pre-3.17 kernels.
+ *   - macOS and the BSDs: arc4random, from the C library, which cannot fail.
  *   - other POSIX: /dev/urandom.
  * The last-resort mixer below runs only when every OS source failed. It is a
  * best-effort disambiguator, not a cryptographic generator: an id or nonce it
@@ -186,6 +187,9 @@ nc_random_id(void)
 #  if defined(__linux__) && defined(SYS_getrandom)
     if (syscall(SYS_getrandom, &id, sizeof(id), 0) != (long)sizeof(id))
         id = 0;
+#  elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+      defined(__NetBSD__) || defined(__DragonFly__)
+    arc4random_buf(&id, sizeof(id));
 #  endif
     if (id == 0) {
         FILE *f = fopen("/dev/urandom", "r");
