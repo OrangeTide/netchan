@@ -1,4 +1,4 @@
-/* nc_server : multi-peer front end for a netchan server. See nc_server.h. */
+/* nc_server.c : multi-peer front end for a netchan server. See nc_server.h. */
 
 #include "nc_server.h"
 #include "monocypher.h"

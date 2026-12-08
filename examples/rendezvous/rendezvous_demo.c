@@ -48,6 +48,10 @@
 #define RV_REGISTER  1
 #define RV_INTRODUCE 2
 
+/* recv_from returns a datagram length, or this when the socket had nothing;
+ * callers loop while the result stays >= 0. */
+#define RV_RECV_NONE    (-1)
+
 #define STUN_EVERY_MS   200
 #define REG_EVERY_MS    200
 #define PUNCH_EVERY_MS  150
@@ -100,7 +104,7 @@ recv_from(int fd, void *buf, size_t cap, struct nc_addr *src)
     socklen_t sl = sizeof(ss);
     ssize_t n = recvfrom(fd, buf, cap, MSG_DONTWAIT, (struct sockaddr *)&ss, &sl);
 
-    if (n <= 0) return -1;
+    if (n <= 0) return RV_RECV_NONE;
     nc_udp_from_sockaddr(src, (struct sockaddr *)&ss, sl);
     return (long)n;
 }
@@ -578,8 +582,16 @@ main(void)
     printf("%s: both peers exchanged a message over the punched path\n",
            ok ? "OK" : "FAIL");
 
-    if (host.conn) { netchan_disconnect(host.conn); net_flush(&host); netchan_close(host.conn); }
-    if (guest.conn) { netchan_disconnect(guest.conn); net_flush(&guest); netchan_close(guest.conn); }
+    if (host.conn) {
+        netchan_disconnect(host.conn);
+        net_flush(&host);
+        netchan_close(host.conn);
+    }
+    if (guest.conn) {
+        netchan_disconnect(guest.conn);
+        net_flush(&guest);
+        netchan_close(guest.conn);
+    }
     close(host.fd);
     close(guest.fd);
     close(rv.fd);

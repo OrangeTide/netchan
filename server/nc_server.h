@@ -1,4 +1,4 @@
-/* nc_server : a multi-peer front end for a netchan server.
+/* nc_server.h : a multi-peer front end for a netchan server.
 
   A sibling of the core, like discovery and nat: it opens no socket and runs no
   timer of its own. The application still owns the socket and the loop, feeds
