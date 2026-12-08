@@ -72,11 +72,11 @@ either.
 | `crypto/` | `nc_crypto`, the encrypted transport decorator | monocypher |
 | `auth/` | `nc_auth` (login state machines), `keystore` (on-disk formats) | monocypher |
 | `discovery/` | `nc_beacon`, the packet that says a server is here | `idl/` |
-| `third_party/` | vendored monocypher | — |
-| `tests/` | the test suite | — |
-| `examples/` | runnable programs, plus a vendored event loop they use | — |
+| `third_party/` | vendored monocypher | nothing |
+| `tests/` | the test suite | nothing |
+| `examples/` | runnable programs, plus a vendored event loop they use | nothing |
 | `bindings/` | optional Lua and Free Pascal bindings (see below) | Lua or fpc |
-| `microchan/` | a second, incompatible library (see below) | — |
+| `microchan/` | a second, incompatible library (see below) | nothing |
 
 Each layer builds without the ones above it. `src/` alone is a complete and
 useful library.

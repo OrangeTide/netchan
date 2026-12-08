@@ -154,8 +154,8 @@ client should keep its origin connection until it is actually connected to the
 target, rather than tearing down the moment the redirect arrives, so a lost
 redirect or an unreachable target does not drop the player into nothing. That
 overlap, and the hysteresis a player who walks back and forth across a boundary
-needs, are the application's to own, but the handoff is only seamless if they
-are there.
+needs, are the application's to own, but the player only crosses without a
+visible drop if they are there.
 
 ### Security
 
