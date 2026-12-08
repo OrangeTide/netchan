@@ -6,12 +6,11 @@
 # asked for and the ones they depend on, and records what it took so the
 # next upgrade knows where it started.
 #
-#   curl -fsSL https://raw.githubusercontent.com/OrangeTide/netchan/main/tools/vendor.sh | sh
-#
-# That form takes the latest release. Piping a script from the network into a
-# shell means trusting the server and the connection, so for a repeatable
-# build name a tag instead: the URL then points at an immutable commit, and
-# reading the script before running it is the better habit.
+# Fetch the script from the release you want, read it, then run it. Do not pipe
+# it straight into a shell: that runs whatever the server sends with no chance
+# to look first. A tag is a stable name as long as the maintainer does not move
+# it, and this script verifies the source tarball it downloads against the
+# sha256 the release publishes, so a moved tag or a tampered asset is caught.
 #
 #   TAG=v0.5.0    # whichever release you want
 #   curl -fsSLO "https://raw.githubusercontent.com/OrangeTide/netchan/$TAG/tools/vendor.sh"
@@ -126,6 +125,21 @@ fetch_stdout() {
     fi
 }
 
+# Print the sha256 of a file as a bare hex digest, using whichever tool is
+# present. These three cover coreutils, macOS and BSD, and anything with
+# openssl, which is the same spread fetch() covers for curl and wget.
+sha256_of() {
+    if have sha256sum; then
+        sha256sum "$1" | cut -d' ' -f1
+    elif have shasum; then
+        shasum -a 256 "$1" | cut -d' ' -f1
+    elif have openssl; then
+        openssl dgst -sha256 "$1" | sed 's/.*= *//'
+    else
+        die "need sha256sum, shasum, or openssl to verify the download"
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=$2; shift 2 ;;
@@ -185,10 +199,24 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/netchan-vendor.XXXXXX") ||
     die "cannot make a temporary directory"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-URL="$BASE_URL/$REPO/archive/refs/tags/$VERSION.tar.gz"
+# A release publishes the source as an attached asset with a sibling .sha256,
+# not GitHub's on-demand archive: the asset is a fixed set of bytes once
+# uploaded, so a digest taken then stays valid, which the on-demand archive
+# does not promise. Fetch both and refuse to go on without a matching hash.
+ASSET="netchan-${VERSION#v}.tar.gz"
+URL="$BASE_URL/$REPO/releases/download/$VERSION/$ASSET"
 echo "vendor.sh: fetching $URL"
 fetch "$URL" "$TMP/src.tar.gz" ||
-    die "cannot fetch $VERSION (does the tag exist?)"
+    die "cannot fetch $ASSET for $VERSION (does the release exist?)"
+fetch "$URL.sha256" "$TMP/src.tar.gz.sha256" ||
+    die "cannot fetch $ASSET.sha256; refusing an unverified download"
+
+EXPECT=$(cut -d' ' -f1 "$TMP/src.tar.gz.sha256" | tr -d '\r\n ')
+[ -n "$EXPECT" ] || die "the published checksum for $ASSET is empty"
+ACTUAL=$(sha256_of "$TMP/src.tar.gz")
+[ "$EXPECT" = "$ACTUAL" ] ||
+    die "sha256 mismatch for $ASSET: published $EXPECT, got $ACTUAL"
+echo "vendor.sh: verified $ASSET sha256 $ACTUAL"
 
 have tar || die "need tar"
 tar -xzf "$TMP/src.tar.gz" -C "$TMP" || die "cannot unpack the snapshot"
@@ -241,6 +269,7 @@ cat > "$DEST/VENDORED.md" <<EOF
 | --- | --- |
 | Version | \`$VERSION\` |
 | Source | <$URL> |
+| sha256 | \`$ACTUAL\` |
 | Layers | ${WANTED# } |
 
 Copied by \`tools/vendor.sh\` from the release snapshot. Do not edit these

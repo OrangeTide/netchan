@@ -1,13 +1,11 @@
 name: Release
 
-# Tags are the release mechanism. GitHub serves a source snapshot for every
-# tag at a predictable URL whether or not a Release exists:
-#
-#   https://github.com/OrangeTide/netchan/archive/refs/tags/v0.5.0.tar.gz
-#
-# tools/vendor.sh fetches exactly that, so vendoring needs nothing published
-# by hand. This workflow adds the Release on top, for the notes and so the
-# tag shows up where people look for it.
+# Tags are the release mechanism. The build job produces a source tarball and
+# its sha256 and attaches both to the Release; tools/vendor.sh fetches that
+# asset and verifies the digest, so a consumer never trusts an unverified
+# download. The build runs with a read-only token; only the publish job holds
+# contents: write, and it runs no repository code, so the write token is never
+# exposed to the build or the tests.
 
 on:
   push:
@@ -15,22 +13,26 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: publish ${{ github.ref_name }}
+  build:
+    name: build ${{ github.ref_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       # A tag that disagrees with the header would ship a source tree that
       # misreports its own version, and a vendored copy has nothing else to
       # identify it by. Cheaper to fail here than to yank a release.
       - name: Check the tag against NETCHAN_VERSION_STRING
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           hdr=$(sed -n 's/^#define NETCHAN_VERSION_STRING "\(.*\)"$/\1/p' \
                 src/netchan.h)
           echo "tag=$tag header=$hdr"
@@ -52,15 +54,26 @@ jobs:
           sh -n tools/vendor.sh
           ./tools/vendor.sh --help >/dev/null
 
-      # The notes travel through a file, never through ${{ }} into a shell
-      # script: changelog text is arbitrary, and expression interpolation
-      # would paste it into the script itself. The section for this version
-      # goes in verbatim, and an absent one falls back to the commit log
-      # rather than publishing empty notes.
-      - name: Create the release
+      # The source asset: a prefixed tarball of the tagged tree and its sha256.
+      # Its bytes are fixed once uploaded, so the digest a consumer checks is
+      # stable, which GitHub's on-demand archive does not promise.
+      - name: Build the source asset
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+        run: |
+          ver="${TAG#v}"
+          git archive --prefix="netchan-$ver/" -o "netchan-$ver.tar.gz" "$TAG"
+          sha256sum "netchan-$ver.tar.gz" > "netchan-$ver.tar.gz.sha256"
+
+      # The notes are built here, in the read-only job, so the publish job needs
+      # no checkout. Changelog text is arbitrary and never passes through
+      # ${{ }} into a shell. An absent section leaves notes.md empty and publish
+      # falls back to generated notes. The vendoring footer is written with
+      # printf, not a heredoc, to keep it clear of YAML indentation.
+      - name: Build the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           ver="${TAG#v}"
           awk -v ver="$ver" '
@@ -70,19 +83,60 @@ jobs:
           ' CHANGELOG.md > notes.md
 
           if [ -s notes.md ] && grep -q '[^[:space:]]' notes.md; then
-            cat >> notes.md <<EOF
-
-          ## Vendoring
-
-          \`\`\`sh
-          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$TAG/tools/vendor.sh | sh -s -- --version $TAG
-          \`\`\`
-
-          The source snapshot below is what that fetches. See
-          [VENDORING.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/VENDORING.md).
-          EOF
-            gh release create "$TAG" --title "$TAG" --notes-file notes.md
+            {
+              printf '\n## Vendoring\n\n'
+              printf '```sh\n'
+              printf 'TAG=%s\n' "$TAG"
+              printf 'curl -fsSLO "https://raw.githubusercontent.com/%s/$TAG/tools/vendor.sh"\n' "$REPO"
+              printf 'less vendor.sh && sh vendor.sh --version "$TAG"\n'
+              printf '```\n\n'
+              printf 'The source tarball attached below is what `vendor.sh` fetches, and it\n'
+              printf 'is verified against its `.sha256`. See\n'
+              printf '[VENDORING.md](https://github.com/%s/blob/%s/VENDORING.md).\n' "$REPO" "$TAG"
+            } >> notes.md
           else
-            echo "no changelog section for $ver, generating notes from commits"
-            gh release create "$TAG" --title "$TAG" --generate-notes
+            echo "no changelog section for $ver; publish will generate notes"
+            : > notes.md
+          fi
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-assets
+          path: |
+            netchan-*.tar.gz
+            netchan-*.tar.gz.sha256
+            notes.md
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: publish ${{ github.ref_name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # No checkout: this job runs no repository code, only gh. It downloads the
+      # assets the build produced and creates the Release. GH_REPO lets gh work
+      # without a working tree.
+      - name: Download the release assets
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: release-assets
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver="${TAG#v}"
+          if [ -s notes.md ]; then
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md \
+              "netchan-$ver.tar.gz" "netchan-$ver.tar.gz.sha256"
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes \
+              "netchan-$ver.tar.gz" "netchan-$ver.tar.gz.sha256"
           fi

@@ -7,44 +7,41 @@ you upgrade when you decide to.
 
 ## Getting a Release
 
-Releases are git tags of the form `vMAJOR.MINOR.PATCH`, and GitHub serves a
-source snapshot for every tag at a fixed URL. The tag is the whole release
-mechanism, and GitHub builds the archive on demand:
+Releases are git tags of the form `vMAJOR.MINOR.PATCH`. Each release attaches a
+source tarball and its sha256:
 
 ```
-https://github.com/OrangeTide/netchan/archive/refs/tags/<tag>.tar.gz
+https://github.com/OrangeTide/netchan/releases/download/<tag>/netchan-<ver>.tar.gz
+https://github.com/OrangeTide/netchan/releases/download/<tag>/netchan-<ver>.tar.gz.sha256
 ```
 
-`tools/vendor.sh` fetches exactly that, takes the layers you name plus the
-ones they depend on, and writes a `VENDORED.md` recording the version so the
-next upgrade knows where it started. With no `--version` it takes the latest
-release:
+The tarball is a fixed set of bytes once uploaded, so the digest beside it stays
+valid. `tools/vendor.sh` fetches both, verifies the tarball against the sha256
+before unpacking, takes the layers you name plus the ones they depend on, and
+writes a `VENDORED.md` recording the version and the verified digest.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/OrangeTide/netchan/main/tools/vendor.sh \
-  | sh -s -- --layer auth --dest third_party/netchan
-```
-
-Run it with `--help` for the options, or `--list` to see what each layer
-copies. It needs `curl` or `wget`, and `tar`. It refuses to overwrite an
-existing destination unless you pass `--force`, and `--force` first removes
-the layers the previous run recorded, so switching layer sets does not leave
-stale sources behind.
-
-For a repeatable build, name the release and take the script from that same
-tag rather than from `main`. A tag names an immutable commit, so the script
-you run is the one that shipped with the release and cannot change under you.
-Piping anything from the network into a shell means trusting the server and
-the connection; reading it first is the better habit:
+Fetch the script from the release you want, read it, then run it. Do not pipe
+it into a shell: that runs whatever the server sends with no chance to look
+first. A tag is a stable name as long as the maintainer does not move it, and
+the script verifies the source tarball regardless, so a moved tag or a tampered
+asset is caught:
 
 ```sh
 TAG=v0.11.0    # whichever release you want
 curl -fsSLO "https://raw.githubusercontent.com/OrangeTide/netchan/$TAG/tools/vendor.sh"
-less vendor.sh && sh vendor.sh --version "$TAG" --layer auth
+less vendor.sh && sh vendor.sh --version "$TAG" --layer auth --dest third_party/netchan
 ```
 
-None of this needs the script. It copies directories; doing it by hand is a
-`tar -xzf` and a `cp -R` of the directories in the table.
+With no `--version` it takes the latest release. Run it with `--help` for the
+options, or `--list` to see what each layer copies. It needs `curl` or `wget`,
+`tar`, and one of `sha256sum`, `shasum`, or `openssl` to check the digest. It
+refuses to overwrite an existing destination unless you pass `--force`, and
+`--force` first removes the layers the previous run recorded, so switching layer
+sets does not leave stale sources behind.
+
+None of this needs the script. By hand: download the tarball and its `.sha256`,
+verify with `sha256sum -c`, then `tar -xzf` and `cp -R` the directories in the
+table.
 
 `NETCHAN_VENDOR_REPO`, `NETCHAN_VENDOR_BASE_URL`, and `NETCHAN_VENDOR_API_URL`
 override where it fetches from, for a fork, a mirror, or an air-gapped copy.
