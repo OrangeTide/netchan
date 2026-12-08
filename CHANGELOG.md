@@ -8,10 +8,12 @@ Releases are SemVer and are tagged `vMAJOR.MINOR.PATCH`. The tag is the
 release: GitHub serves a source snapshot for it, which is what
 `tools/vendor.sh` fetches.
 
-## Unreleased
+## 0.13.0 - 2026-12-08
 
-Work toward a sharded multiplayer server. See `docs/content/sharding/` for the
-design and the arc.
+A preview release on the way to 1.0.0. Three strands landed since 0.12.0: the
+first work toward a sharded multiplayer server (see `docs/content/sharding/`),
+Lua and Free Pascal bindings over the whole C surface, and a HARDEN security
+audit of the paths that read untrusted input.
 
 ### Added
 
@@ -60,6 +62,19 @@ design and the arc.
   sender still fragments, so the option is only about what a build is willing to
   receive. It removes the per-channel fragment slots, about 18 KB off the
   default connection. No wire change.
+- The Lua and Free Pascal bindings now cover the full C surface. Both sit on
+  one shared shim, `bindings/netchan_bind.c`, which gained the NAT helpers
+  (`nc_nat`), hole punching (`nc_reach`), the WebSocket codec (`nc_ws`), the
+  multi-peer server (`nc_server`), the sizing API, and the accessors that
+  lagged the core: the fragment-drop count, crypto peer confirmation, and the
+  server side of the interactive auth resume. A build-time check keeps every
+  shim function reachable from both bindings.
+- A Free Pascal backend for the microser IDL. `microser-gen.sh -l pascal`
+  writes a Pascal unit beside the C pair, from the same parser and against the
+  `microser.pas` runtime, so one schema serves both languages.
+- A manual for the bindings. The API-reference generator now also renders the
+  binding shim header, and a sync check fails the docs build if a binding stops
+  covering it. See the Language bindings page.
 
 ### Changed
 
@@ -73,6 +88,25 @@ design and the arc.
   `struct netchan_conn`. The connection keeps its one-allocation,
   no-heap-during-play property. ABI only; no wire change and no source change
   for a caller that uses `netchan_open`.
+- The microser IDL generator is verified portable across gawk, mawk, and
+  busybox awk, with a CI guard that diffs their output, and the parser now
+  tolerates `key=value` written without spaces around the `=`.
+- Release and vendoring integrity. The release workflow builds a source
+  tarball and its `.sha256` and attaches both, and `tools/vendor.sh` verifies
+  the hash before it unpacks. CI actions are pinned to commit SHAs with
+  Dependabot tracking them, and the vendored third-party sources carry recorded
+  digests checked on every build. See `VENDORING.md`.
+
+### Security
+
+- A HARDEN audit went over the surface that reads untrusted input, recorded in
+  `HARDEN.md` with a runnable falsifier for each finding. It closed findings in
+  the parsers (keystore, auth, discovery, and the IDL, now with fuzz targets),
+  the crypto handshake decorator (a spoofed `HELLO` could wedge the responder),
+  the address-migration and path-validation gate (keyed to a connection secret
+  and held against displacement), connection-id generation (drawn from
+  `getrandom` with a hardened fallback), the WebSocket codec (frame-rule
+  enforcement and address canonicalization), and the server admission path.
 
 ## 0.12.0 - 2026-11-16
 
