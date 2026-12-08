@@ -136,7 +136,7 @@ jobs:
       # what lets the input become a regression test in tests/fuzz_corpus.
       - name: Save any crashing input
         if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crash
           path: |
@@ -184,7 +184,7 @@ jobs:
 
       - name: Save any crashing input
         if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crash-${{ matrix.stem }}
           path: |
@@ -344,7 +344,7 @@ jobs:
 
       # There is no way to run these here, so keep them for someone with a
       # DOSBox to hand.
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: microchan-dos
           path: microchan/_dos/*.exe
