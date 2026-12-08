@@ -91,6 +91,8 @@ typedef int (*nc_crypto_verify_cb)(void *ctx, const uint8_t *peer_static_pk);
 struct nc_crypto {
     int      role;                    /* 0 = initiator, 1 = responder */
     int      have_key;                /* session keys derived yet? */
+    int      peer_confirmed;          /* a DATA packet from the peer has opened,
+                                       * proving it holds the keys (H-020) */
     int      failed;                  /* peer verification refused the session */
     uint8_t  eph_sk[32];              /* our ephemeral secret */
     uint8_t  eph_pk[32];              /* our ephemeral public */
@@ -143,12 +145,26 @@ void nc_crypto_identity_public(uint8_t out[32], const uint8_t static_sk[32]);
 size_t nc_crypto_handshake_packet(const struct nc_crypto *c,
                                   uint8_t *out, size_t cap);
 
-/** True once the session keys are derived and DATA can flow. */
+/** True once the session keys are derived and DATA can flow. This means keys
+ * exist, not that the peer has proved it holds them: the initiator reaches
+ * ready as soon as it has consumed a HELLO, before any packet from the peer has
+ * opened. For proof that the peer is live and holds the keys, use
+ * nc_crypto_peer_confirmed. */
 bool nc_crypto_ready(const struct nc_crypto *c);
+
+/** True once a DATA packet from the peer has opened under the session keys,
+ * which proves the peer holds them (possession is the authentication, see the
+ * STATIC IDENTITY KEYS note). An application that must not act until the peer
+ * is cryptographically confirmed should gate on this, not on nc_crypto_ready. */
+bool nc_crypto_peer_confirmed(const struct nc_crypto *c);
 
 /** True if verify_peer refused this peer, or a required identity key was
  * missing. The session is dead and will never become ready. */
 bool nc_crypto_failed(const struct nc_crypto *c);
+
+/** Wipe all key material in the struct. Call when the session ends, before the
+ * memory is freed or reused, so session and identity secrets do not linger. */
+void nc_crypto_destroy(struct nc_crypto *c);
 
 /**
  * A 32-byte value derived from the same handshake transcript as the session

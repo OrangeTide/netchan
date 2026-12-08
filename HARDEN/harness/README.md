@@ -171,3 +171,20 @@ PATH_RESPONSEs: the raw nonce echoed back (what a conn_id holder can produce) an
 SipHash(migrate_key, nonce) (the keyed proof). Open: the raw echo migrated the
 session (`raw-nonce echo migrated the session`). Fixed: only the keyed proof
 migrates, `survived`. See HARDEN/DESIGN-migration-key.md.
+
+## h_crypto_handshake.c  (crypto H-018, H-020, H-024, H-027)
+
+```
+cc -g -fsanitize=address,undefined -I crypto -I third_party \
+    HARDEN/harness/h_crypto_handshake.c crypto/nc_crypto.c \
+    third_party/monocypher.c -o h_crypto_handshake
+./h_crypto_handshake
+```
+
+Black-box against the public nc_crypto API. Checks: a HELLO carrying a low-order
+static key (u=1) does not derive a session, while a valid static does (H-018);
+the initiator is not peer-confirmed until a DATA from the peer opens (H-020);
+nc_crypto_destroy wipes tx_key, rx_key, and static_sk (H-024); a zero ephemeral
+public is refused by nc_crypto_handshake_packet (H-027). Open: the H-018 check
+let the low-order static derive a session; the others lacked the accessor,
+destructor, or guard entirely. Fixed: `survived`.

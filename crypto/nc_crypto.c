@@ -185,6 +185,17 @@ derive_session(struct nc_crypto *c, const uint8_t peer_eph[32])
             crypto_x25519(dh_si, c->eph_sk, c->peer_static_pk);
     }
 
+    /* A low-order peer static key (u = 1 and the other small-order points)
+     * drives its Diffie-Hellman result to the all-zero value, which the
+     * attacker can also compute, so the static-key authentication it is
+     * supposed to provide collapses. Refuse it, mirroring the dh_ee check
+     * above. The DH that used the peer's static key is dh_is for the initiator
+     * and dh_si for the responder (H-018). */
+    if (c->peer_has_static && is_zero32(c->role == 0 ? dh_is : dh_si)) {
+        rc = NC_CRYPTO_ERR;
+        goto out;
+    }
+
     eph_lo = c->eph_pk;
     eph_hi = peer_eph;
     if (memcmp(c->eph_pk, peer_eph, 32) > 0) { eph_lo = peer_eph; eph_hi = c->eph_pk; }
@@ -207,6 +218,10 @@ derive_session(struct nc_crypto *c, const uint8_t peer_eph[32])
         memcpy(c->rx_key, k_i2r, 32);
     }
     c->have_key = 1;
+    /* The ephemeral secret has done its work in the three DH results above and
+     * is never used again (the public half still rides later HELLOs). Wipe it
+     * now so a session key compromise does not also expose it (H-024). */
+    crypto_wipe(c->eph_sk, sizeof(c->eph_sk));
 
 out:
     crypto_wipe(dh_ee, sizeof(dh_ee));
@@ -257,6 +272,12 @@ nc_crypto_handshake_packet(const struct nc_crypto *c, uint8_t *out, size_t cap)
 {
     if (cap < NC_CRYPTO_HELLO_LEN)
         return 0;
+    /* A zero ephemeral public means nc_crypto_init failed and the caller
+     * ignored the return. Refuse to put it on the wire: the peer would reject
+     * it through its zero-DH check anyway, so fail closed on this side too
+     * rather than send a dead handshake (H-027). */
+    if (is_zero32(c->eph_pk))
+        return 0;
     out[0] = NC_CRYPTO_HELLO;
     memcpy(out + 1, c->eph_pk, 32);
     /* Zeros here mean "no identity key", and keep both HELLOs the same size. */
@@ -271,9 +292,24 @@ nc_crypto_ready(const struct nc_crypto *c)
 }
 
 bool
+nc_crypto_peer_confirmed(const struct nc_crypto *c)
+{
+    return c->peer_confirmed != 0;
+}
+
+bool
 nc_crypto_failed(const struct nc_crypto *c)
 {
     return c->failed;
+}
+
+void
+nc_crypto_destroy(struct nc_crypto *c)
+{
+    /* Wipe the whole struct: every secret field (eph_sk, static_sk, psk,
+     * tx_key, rx_key) lives in it, and nothing here needs to survive the
+     * call (H-024). */
+    crypto_wipe(c, sizeof(*c));
 }
 
 const uint8_t *
@@ -401,6 +437,10 @@ nc_crypto_open(struct nc_crypto *c, const uint8_t *pkt, size_t len,
             crypto_wipe(out, ct_len);
             return NC_CRYPTO_ERR;   /* replayed */
         }
+        /* This packet carried a valid tag under rx_key, so the peer holds the
+         * derived keys: the handshake is confirmed, not merely derived. The
+         * initiator in particular has no other proof the peer is live (H-020). */
+        c->peer_confirmed = 1;
         return (long)ct_len;
     }
 
