@@ -226,6 +226,55 @@ section("ws", function()
 end)
 
 ---------------------------------------------------------------------------
+-- 1f. Server: admit a client behind the cookie challenge
+---------------------------------------------------------------------------
+
+section("server", function()
+    local srv = nc.server()
+    check(srv:peer_count() == 0, "a fresh server has no peers")
+
+    local caddr = nc.addr("127.0.0.1", 40000)  -- the client the server sees
+    local saddr = nc.addr("127.0.0.1", 20000)  -- the server the client dials
+    local cl = nc.open(0)
+    local ev = nc.event()
+
+    check(cl:connect(saddr) == nc.OK, "client connect is accepted")
+
+    -- Cold INIT, challenge, cookie INIT, accept, over a loopback pump.
+    for _ = 1, 16 do
+        local moved = false
+        while true do
+            local data = cl:send_next(now())
+            if not data then break end
+            srv:feed(data, caddr, now())
+            moved = true
+        end
+        while true do
+            local data = srv:send_next(now())
+            if not data then break end
+            cl:feed(data, saddr, now())
+            moved = true
+        end
+        if not moved then break end
+    end
+
+    check(srv:peer_count() == 1, "the client was admitted")
+    check(cl:state() == nc.STATE_CONNECTED, "the client reached CONNECTED")
+
+    -- The server reports the new peer through its own poll. The peer belongs
+    -- to the server pool, so the handle never closes it.
+    local saw_connected = false
+    while true do
+        local peer = srv:poll(ev)
+        if not peer then break end
+        if ev:type() == nc.EV_CONNECTED then saw_connected = true end
+    end
+    check(saw_connected, "the server polled a CONNECTED event for the peer")
+
+    cl:close()
+end)
+
+---------------------------------------------------------------------------
 -- 2. Crypto: two roles, handshake, seal and open both ways
 ---------------------------------------------------------------------------
 

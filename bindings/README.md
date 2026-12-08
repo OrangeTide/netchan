@@ -35,9 +35,11 @@ service discovery
 conversation (`nc_auth`, both sides, including forms and stream framing), the
 NAT helpers (`nc_nat`: a STUN binding request and reply, and the room code
 codec), hole punching (`nc_reach`: a session derived from two public
-addresses, then the punch and punch-ack packets), and the WebSocket codec
+addresses, then the punch and punch-ack packets), the WebSocket codec
 (`nc_ws`: the RFC 6455 handshake and frame framing that carries datagrams
-over a browser-reachable pipe).
+over a browser-reachable pipe), and the multi-peer server front end
+(`nc_server`: a pooled server that admits peers behind a cookie challenge
+and hands them off between shards).
 
 The application still owns its socket. The core API takes datagrams in
 through `feed` and hands them out through `send_next`, exactly as it does

@@ -477,6 +477,76 @@ begin
   Check(got = payload, 'the unmasked payload matches what was sent');
 end;
 
+{ ---- 9. Server: admit a client behind the cookie challenge ---- }
+
+procedure ServerDemo;
+var
+  srv: TNcbServer;
+  cl, peer: TNcbConn;
+  ev: TNcbEvent;
+  ca, sa, scratch: TNcbAddr;
+  pkt: RawByteString;
+  it: longint;
+  moved, sawConnected: boolean;
+begin
+  writeln('9. server: admit a client behind the cookie challenge');
+
+  { All-zero configuration takes every default (64 peers, core sizing). }
+  srv := ncb_server_create(0, 0, 0, 0, 0, 0, 0);
+  Check(srv <> nil, 'created a pooled server');
+  if srv = nil then
+    exit;
+
+  cl := ncb_open(0);
+  ev := ncb_event_new;
+  ca := MakeAddr(40000);   { the client address the server sees }
+  sa := MakeAddr(20000);   { the server address the client dials }
+  scratch := ncb_addr_new;
+
+  Check(ncb_server_peer_count(srv) = 0, 'a fresh server has no peers');
+
+  { Cold INIT, challenge, cookie INIT, accept, over a loopback pump. }
+  ncb_connect(cl, sa);
+  for it := 1 to 16 do begin
+    moved := false;
+    repeat
+      pkt := NcbSendNext(cl, scratch, NextNowMs);
+      if pkt <> '' then begin
+        ncb_server_feed(srv, Pointer(pkt), csize_t(Length(pkt)), ca, clockMs);
+        moved := true;
+      end;
+    until pkt = '';
+    repeat
+      pkt := NcbServerSendNext(srv, scratch, NextNowMs);
+      if pkt <> '' then begin
+        NcbFeedBytes(cl, pkt, sa, clockMs);
+        moved := true;
+      end;
+    until pkt = '';
+    if not moved then
+      break;
+  end;
+
+  Check(ncb_server_peer_count(srv) = 1, 'the client was admitted');
+  Check(ncb_state(cl) = NETCHAN_STATE_CONNECTED, 'the client reached CONNECTED');
+
+  { The server reports its new peer through its own poll. The peer connection
+    belongs to the server pool, so the demo never closes it. }
+  sawConnected := false;
+  peer := nil;
+  while ncb_server_poll(srv, @peer, ev) = 1 do
+    if ncb_event_type(ev) = NETCHAN_EV_CONNECTED then
+      sawConnected := true;
+  Check(sawConnected, 'the server polled a CONNECTED event for the peer');
+
+  ncb_event_free(ev);
+  ncb_addr_free(scratch);
+  ncb_addr_free(ca);
+  ncb_addr_free(sa);
+  ncb_close(cl);
+  ncb_server_destroy(srv);
+end;
+
 { ---- Main ---- }
 
 begin
@@ -494,11 +564,12 @@ begin
   NatDemo;
   ReachDemo;
   WsDemo;
+  ServerDemo;
 
   writeln;
   if failures > 0 then begin
     writeln(failures, ' check(s) failed');
     Halt(1);
   end;
-  writeln('ok: core, crypto, beacon, auth, sizing, nat, reach and ws checks passed');
+  writeln('ok: core, crypto, beacon, auth, sizing, nat, reach, ws and server checks passed');
 end.

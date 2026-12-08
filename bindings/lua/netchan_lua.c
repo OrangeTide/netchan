@@ -61,6 +61,7 @@
 #define MT_VALUES     "netchan.values"
 #define MT_FRAMER     "netchan.framer"
 #define MT_REACH      "netchan.reach"
+#define MT_SERVER     "netchan.server"
 
 /****************************************************************
  * Userdata layouts
@@ -68,6 +69,7 @@
 
 struct conn_ud {
     ncb_conn *c;
+    int owned;   /* 1 for a connection this handle opened, 0 for a server peer */
 };
 
 struct chan_ud {
@@ -141,6 +143,10 @@ struct framer_ud {
 
 struct reach_ud {
     ncb_reach *r;
+};
+
+struct server_ud {
+    ncb_server *srv;
 };
 
 struct int_const {
@@ -1096,6 +1102,7 @@ l_open(lua_State *L)
     int server = luaL_checkint(L, 1);
 
     cu->c = ncb_open(server ? 1 : 0);
+    cu->owned = 1;
     if (!cu->c)
         return luaL_error(L, "netchan: could not open a connection");
     return 1;
@@ -1113,6 +1120,7 @@ l_open_sized(lua_State *L)
     struct conn_ud *cu = new_handle(L, sizeof(*cu), MT_CONN);
 
     cu->c = ncb_open_sized(server ? 1 : 0, pool_bufs, max_msg, max_chan);
+    cu->owned = 1;
     if (!cu->c)
         return luaL_error(L, "netchan: could not open a connection");
     return 1;
@@ -1150,10 +1158,9 @@ l_conn_gc(lua_State *L)
 {
     struct conn_ud *cu = luaL_checkudata(L, 1, MT_CONN);
 
-    if (cu->c) {
+    if (cu->c && cu->owned)
         ncb_close(cu->c);
-        cu->c = NULL;
-    }
+    cu->c = NULL;
     return 0;
 }
 
@@ -1162,10 +1169,9 @@ l_conn_close(lua_State *L)
 {
     struct conn_ud *cu = luaL_checkudata(L, 1, MT_CONN);
 
-    if (cu->c) {
+    if (cu->c && cu->owned)
         ncb_close(cu->c);
-        cu->c = NULL;
-    }
+    cu->c = NULL;
     return 0;
 }
 
@@ -2986,6 +2992,167 @@ l_reach_parse(lua_State *L)
 }
 
 /****************************************************************
+ * Server -- a multi-peer front end
+ ****************************************************************/
+
+static ncb_server *
+check_server(lua_State *L, int idx)
+{
+    struct server_ud *su = luaL_checkudata(L, idx, MT_SERVER);
+
+    if (!su->srv)
+        luaL_error(L, "netchan: server is gone");
+    return su->srv;
+}
+
+/* An optional integer field of a config table, or def when it is absent. */
+static lua_Integer
+opt_field_int(lua_State *L, int tidx, const char *key, lua_Integer def)
+{
+    lua_Integer v = def;
+
+    lua_getfield(L, tidx, key);
+    if (!lua_isnil(L, -1))
+        v = luaL_checkinteger(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+
+/* server([cfg]): a pooled server. cfg is an optional table with any of
+ * max_peers, max_peers_per_addr, idle_timeout_ms, cookie_rotate_ms, pool_bufs,
+ * max_msg and max_chan; a missing or zero field takes its default. */
+static int
+l_server(lua_State *L)
+{
+    int max_peers = 0, mppa = 0, pool_bufs = 0, max_chan = 0;
+    unsigned idle = 0, rotate = 0;
+    size_t max_msg = 0;
+    struct server_ud *su;
+
+    if (!lua_isnoneornil(L, 1)) {
+        luaL_checktype(L, 1, LUA_TTABLE);
+        max_peers = (int)opt_field_int(L, 1, "max_peers", 0);
+        mppa = (int)opt_field_int(L, 1, "max_peers_per_addr", 0);
+        idle = (unsigned)opt_field_int(L, 1, "idle_timeout_ms", 0);
+        rotate = (unsigned)opt_field_int(L, 1, "cookie_rotate_ms", 0);
+        pool_bufs = (int)opt_field_int(L, 1, "pool_bufs", 0);
+        max_msg = (size_t)opt_field_int(L, 1, "max_msg", 0);
+        max_chan = (int)opt_field_int(L, 1, "max_chan", 0);
+    }
+    su = new_handle(L, sizeof(*su), MT_SERVER);
+    su->srv = ncb_server_create(max_peers, mppa, idle, rotate,
+                                pool_bufs, max_msg, max_chan);
+    if (!su->srv)
+        return luaL_error(L, "netchan: could not create a server");
+    return 1;
+}
+
+static int
+l_server_gc(lua_State *L)
+{
+    struct server_ud *su = luaL_checkudata(L, 1, MT_SERVER);
+
+    ncb_server_destroy(su->srv);
+    su->srv = NULL;
+    return 0;
+}
+
+/* feed(pkt, from, now): route a datagram. Returns true on success. */
+static int
+l_server_feed(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+    size_t len;
+    const char *pkt = luaL_checklstring(L, 2, &len);
+    struct addr_ud *from = check_addr(L, 3);
+    uint32_t now = (uint32_t)luaL_checknumber(L, 4);
+
+    lua_pushboolean(L, ncb_server_feed(srv, pkt, len, from->a, now) == 0);
+    return 1;
+}
+
+/* send_next(now): the next outgoing datagram and its destination address, or
+ * nil when none remains. */
+static int
+l_server_send_next(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+    uint32_t now = (uint32_t)luaL_checknumber(L, 2);
+    uint8_t buf[NCL_PKT_MAX];
+    ncb_addr *to;
+    size_t n;
+
+    to = ncb_addr_new();
+    if (!to)
+        return luaL_error(L, "netchan: out of memory");
+    n = ncb_server_send_next(srv, buf, sizeof(buf), to, now);
+    if (n == 0) {
+        ncb_addr_free(to);
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (const char *)buf, n);
+    wrap_addr(L, to);
+    return 2;
+}
+
+/* service(now): run peer timers and rotate the cookie secret. */
+static int
+l_server_service(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+    uint32_t now = (uint32_t)luaL_checknumber(L, 2);
+
+    ncb_server_service(srv, now);
+    return 0;
+}
+
+/* poll(event): the peer connection an event came from, or nil when none
+ * remains. The peer belongs to the server pool, so the handle does not close
+ * it. */
+static int
+l_server_poll(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+    struct event_ud *eu = check_event(L, 2);
+    ncb_conn *c = NULL;
+    struct conn_ud *cu;
+
+    if (!ncb_server_poll(srv, &c, eu->ev)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    cu = new_handle(L, sizeof(*cu), MT_CONN);
+    cu->c = c;
+    cu->owned = 0;
+    set_env(L, 2, "conn", lua_gettop(L));
+    return 1;
+}
+
+/* redirect(peer, to, new_conn_id): hand a peer off to another shard. */
+static int
+l_server_redirect(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+    struct conn_ud *cu = check_conn(L, 2);
+    struct addr_ud *to = check_addr(L, 3);
+    uint32_t new_id = (uint32_t)luaL_checknumber(L, 4);
+
+    lua_pushinteger(L, ncb_server_redirect(srv, cu->c, to->a, new_id));
+    return 1;
+}
+
+/* peer_count(): the live peer count. */
+static int
+l_server_peer_count(lua_State *L)
+{
+    ncb_server *srv = check_server(L, 1);
+
+    lua_pushinteger(L, ncb_server_peer_count(srv));
+    return 1;
+}
+
+/****************************************************************
  * Class tables
  ****************************************************************/
 
@@ -3169,6 +3336,16 @@ static const luaL_Reg reach_methods[] = {
     { NULL, NULL },
 };
 
+static const luaL_Reg server_methods[] = {
+    { "feed", l_server_feed },
+    { "send_next", l_server_send_next },
+    { "service", l_server_service },
+    { "poll", l_server_poll },
+    { "redirect", l_server_redirect },
+    { "peer_count", l_server_peer_count },
+    { NULL, NULL },
+};
+
 static const luaL_Reg module_funcs[] = {
     { "version", l_version },
     { "addr", l_addr },
@@ -3212,6 +3389,7 @@ static const luaL_Reg module_funcs[] = {
     { "ws_client_verify", l_ws_client_verify },
     { "ws_frame_build", l_ws_frame_build },
     { "ws_frame_parse", l_ws_frame_parse },
+    { "server", l_server },
     { NULL, NULL },
 };
 
@@ -3326,5 +3504,6 @@ luaopen_netchan(lua_State *L)
     define_class(L, MT_VALUES, values_methods, l_values_gc);
     define_class(L, MT_FRAMER, framer_methods, l_framer_gc);
     define_class(L, MT_REACH, reach_methods, l_reach_gc);
+    define_class(L, MT_SERVER, server_methods, l_server_gc);
     return 1;
 }

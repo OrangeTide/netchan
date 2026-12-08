@@ -20,6 +20,7 @@
 #include "nc_nat.h"
 #include "nc_reach.h"
 #include "nc_ws.h"
+#include "nc_server.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1845,4 +1846,87 @@ ncb_ws_frame_build(uint8_t *out, size_t cap, int opcode,
 {
     return (long)nc_ws_frame_build(out, cap, opcode, payload, payload_len,
                                    mask4);
+}
+
+/****************************************************************
+ * Server -- the multi-peer front end
+ ****************************************************************/
+
+ncb_server *
+ncb_server_create(int max_peers, int max_peers_per_addr,
+                  unsigned idle_timeout_ms, unsigned cookie_rotate_ms,
+                  int pool_bufs, size_t max_msg, int max_chan)
+{
+    struct nc_server_cfg cfg;
+
+    nc_server_cfg_default(&cfg);
+    if (max_peers > 0)
+        cfg.max_peers = max_peers;
+    if (max_peers_per_addr > 0)
+        cfg.max_peers_per_addr = max_peers_per_addr;
+    if (idle_timeout_ms)
+        cfg.idle_timeout_ms = idle_timeout_ms;
+    if (cookie_rotate_ms)
+        cfg.cookie_rotate_ms = cookie_rotate_ms;
+    cfg.sizing.pool_bufs = pool_bufs;
+    cfg.sizing.max_msg = max_msg;
+    cfg.sizing.max_chan = max_chan;
+    return (ncb_server *)nc_server_create(&cfg);
+}
+
+void
+ncb_server_destroy(ncb_server *srv)
+{
+    nc_server_destroy((struct nc_server *)srv);
+}
+
+int
+ncb_server_feed(ncb_server *srv, const void *pkt, size_t len,
+                const ncb_addr *from, uint32_t now_ms)
+{
+    return nc_server_feed((struct nc_server *)srv, pkt, len,
+                          from ? &from->a : NULL, now_ms);
+}
+
+size_t
+ncb_server_send_next(ncb_server *srv, void *buf, size_t buflen, ncb_addr *to,
+                     uint32_t now_ms)
+{
+    return nc_server_send_next((struct nc_server *)srv, buf, buflen,
+                               to ? &to->a : NULL, now_ms);
+}
+
+void
+ncb_server_service(ncb_server *srv, uint32_t now_ms)
+{
+    nc_server_service((struct nc_server *)srv, now_ms);
+}
+
+int
+ncb_server_poll(ncb_server *srv, ncb_conn **conn, ncb_event *ev)
+{
+    struct netchan_conn *c = NULL;
+    int r;
+
+    if (!ev)
+        return 0;
+    r = nc_server_poll((struct nc_server *)srv, &c, &ev->ev);
+    if (conn)
+        *conn = (ncb_conn *)c;
+    return r;
+}
+
+int
+ncb_server_redirect(ncb_server *srv, ncb_conn *conn, const ncb_addr *to,
+                    uint32_t new_conn_id)
+{
+    return nc_server_redirect((struct nc_server *)srv,
+                              (struct netchan_conn *)conn,
+                              to ? &to->a : NULL, new_conn_id);
+}
+
+int
+ncb_server_peer_count(ncb_server *srv)
+{
+    return nc_server_peer_count((struct nc_server *)srv);
 }

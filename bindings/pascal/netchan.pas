@@ -38,6 +38,7 @@ type
   TNcbFormBuilder = Pointer;
   TNcbValues     = Pointer;
   TNcbReach      = Pointer;
+  TNcbServer     = Pointer;
 
 { The shared object the externals below are imported from. }
 const
@@ -456,6 +457,17 @@ function ncb_ws_client_verify(resp: PAnsiChar; len: csize_t; expect: PAnsiChar):
 function ncb_ws_frame_parse(buf: PByte; len: csize_t; flags: cuint; opcode: Pointer; fin: Pointer; payload_off: Pointer; payload_len: Pointer): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_frame_parse';
 function ncb_ws_frame_build(out_: PByte; cap: csize_t; opcode: cint; payload: Pointer; payload_len: csize_t; mask4: PByte): clong; cdecl; external NETCHAN_C_LIB name 'ncb_ws_frame_build';
 
+{ ---- Server: the multi-peer front end ---- }
+
+function ncb_server_create(max_peers: cint; max_peers_per_addr: cint; idle_timeout_ms: cuint; cookie_rotate_ms: cuint; pool_bufs: cint; max_msg: csize_t; max_chan: cint): TNcbServer; cdecl; external NETCHAN_C_LIB name 'ncb_server_create';
+procedure ncb_server_destroy(srv: TNcbServer); cdecl; external NETCHAN_C_LIB name 'ncb_server_destroy';
+function ncb_server_feed(srv: TNcbServer; pkt: Pointer; len: csize_t; from: TNcbAddr; now_ms: cuint32): cint; cdecl; external NETCHAN_C_LIB name 'ncb_server_feed';
+function ncb_server_send_next(srv: TNcbServer; buf: Pointer; buflen: csize_t; to_: TNcbAddr; now_ms: cuint32): csize_t; cdecl; external NETCHAN_C_LIB name 'ncb_server_send_next';
+procedure ncb_server_service(srv: TNcbServer; now_ms: cuint32); cdecl; external NETCHAN_C_LIB name 'ncb_server_service';
+function ncb_server_poll(srv: TNcbServer; conn: Pointer; ev: TNcbEvent): cint; cdecl; external NETCHAN_C_LIB name 'ncb_server_poll';
+function ncb_server_redirect(srv: TNcbServer; conn: TNcbConn; to_: TNcbAddr; new_conn_id: cuint32): cint; cdecl; external NETCHAN_C_LIB name 'ncb_server_redirect';
+function ncb_server_peer_count(srv: TNcbServer): cint; cdecl; external NETCHAN_C_LIB name 'ncb_server_peer_count';
+
 { ---- Helpers: addresses ---- }
 
 { Fill a from a host name or literal address. Returns NCB_OK or NCB_ERR. }
@@ -510,6 +522,12 @@ function NcbFramerNext(f: TNcbFramer; var msg: RawByteString): clong;
 { Encode addr as a dashed room code. Returns an empty string if addr is not
   an IPv4 address. }
 function NcbRoomcodeEncode(addr: TNcbAddr): string;
+
+{ ---- Helpers: server ---- }
+
+{ Next outgoing server datagram, or an empty string when nothing is pending.
+  dest receives the destination address. }
+function NcbServerSendNext(srv: TNcbServer; dest: TNcbAddr; nowMs: cuint32): RawByteString;
 
 implementation
 
@@ -679,6 +697,18 @@ begin
     NcbRoomcodeEncode := ''
   else
     NcbRoomcodeEncode := string(PAnsiChar(@buf[0]));
+end;
+
+function NcbServerSendNext(srv: TNcbServer; dest: TNcbAddr; nowMs: cuint32): RawByteString;
+var
+  buf: array of cuint8;
+  n: csize_t;
+begin
+  SetLength(buf, NcbSendBufSize);
+  n := ncb_server_send_next(srv, @buf[0], csize_t(NcbSendBufSize), dest, nowMs);
+  SetLength(NcbServerSendNext, n);
+  if n > 0 then
+    Move(buf[0], NcbServerSendNext[1], n);
 end;
 
 end.

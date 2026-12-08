@@ -570,4 +570,51 @@ long ncb_ws_frame_build(uint8_t *out, size_t cap, int opcode,
                         const void *payload, size_t payload_len,
                         const uint8_t *mask4);
 
+/****************************************************************
+ * Server -- a multi-peer front end
+ *
+ * A fixed pool of pooled connections, admission behind a return-routability
+ * cookie, and a handoff that wraps the redirect. It opens no socket and runs
+ * no timer: the application still owns the socket and the clock. A peer
+ * pointer from ncb_server_poll is an ordinary ncb_conn that the server owns;
+ * do not close it. These sit on nc_server.h.
+ ****************************************************************/
+
+typedef struct ncb_server ncb_server;
+
+/** Create a server with a fixed pool of connections. Any field passed as 0
+ * takes its built-in default (max_peers defaults to 64). The sizing fields
+ * size each pooled connection, as in ncb_open_sized. Returns NULL on a bad
+ * configuration, or an allocation or entropy failure. */
+ncb_server *ncb_server_create(int max_peers, int max_peers_per_addr,
+                              unsigned idle_timeout_ms, unsigned cookie_rotate_ms,
+                              int pool_bufs, size_t max_msg, int max_chan);
+void ncb_server_destroy(ncb_server *srv);
+
+/** Feed one inbound datagram. Routes it to a peer, admits a new one that
+ * echoes a valid cookie, or answers a cold INIT with a challenge and allocates
+ * nothing. Returns 0, or NCB_ERR on a bad argument. */
+int ncb_server_feed(ncb_server *srv, const void *pkt, size_t len,
+                    const ncb_addr *from, uint32_t now_ms);
+
+/** Pull the next outgoing datagram: a queued challenge or a peer's own output.
+ * Fills to with its destination. Returns the length, or 0 when none remain. */
+size_t ncb_server_send_next(ncb_server *srv, void *buf, size_t buflen,
+                            ncb_addr *to, uint32_t now_ms);
+
+/** Run every peer's timers and rotate the cookie secret. */
+void ncb_server_service(ncb_server *srv, uint32_t now_ms);
+
+/** Drain the next event from any peer into ev, setting *conn to the peer it
+ * came from. Returns 1 if an event was returned, 0 if none remain. The peer
+ * pointer stays valid only until the next server feed, service, or poll. */
+int ncb_server_poll(ncb_server *srv, ncb_conn **conn, ncb_event *ev);
+
+/** Hand a peer off to another shard. Wraps the connection redirect. */
+int ncb_server_redirect(ncb_server *srv, ncb_conn *conn, const ncb_addr *to,
+                        uint32_t new_conn_id);
+
+/** The live peer count. */
+int ncb_server_peer_count(ncb_server *srv);
+
 #endif /* NETCHAN_BIND_H */
