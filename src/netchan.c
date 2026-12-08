@@ -6,6 +6,13 @@
 #  define _CRT_RAND_S
 #endif
 
+/* syscall(2) sits behind _DEFAULT_SOURCE in glibc's <unistd.h>. Request it
+ * before any header is pulled in, so a strict -std=c11 build still sees the
+ * prototype. A build that already asked for _GNU_SOURCE needs nothing here. */
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE) && !defined(_GNU_SOURCE)
+#  define _DEFAULT_SOURCE 1
+#endif
+
 #include "netchan.h"
 #include <stdio.h>
 #include <stdlib.h>
