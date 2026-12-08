@@ -285,3 +285,37 @@ program returns non-zero; H-036 additionally trips ASan (a 200-byte over-read in
   Open: a naive clear without backward shift loses the keys past the hole. The
   O(1) claim itself (no slot scan, no rebuild) is established by inspection;
   this check guards the backward-shift deletion the rework introduced.
+
+## h_supply.sh  (supply chain H-043..H-046, H-059..H-061)
+
+```
+sh HARDEN/harness/h_supply.sh
+```
+
+Not a C harness: the supply-chain findings live in `tools/vendor.sh`, the three
+workflows, and the vendored-digest file, so the falsifiers are runnable shell
+and structural checks over the repository. Needs git, tar, sha256sum, and curl
+or wget. Prints `survived` and exits 0 on the fixed tree; prints a `FAIL [id]`
+line and exits non-zero while a finding is open.
+
+One check per finding:
+
+- H-043: build a `file://` release mirror from the checkout, with a tarball and
+  its `.sha256`. `vendor.sh` must accept the correctly-hashed download and must
+  reject it once the published hash is tampered.
+- H-044: no `curl | sh` pipe remains in `VENDORING.md`, `release.yml`, or
+  `vendor.sh`.
+- H-045: `release.yml` has a `build` and a `publish` job, `publish` sets
+  `needs: build`, and every checkout in the release and pages workflows sets
+  `persist-credentials: false`.
+- H-046: the Open Watcom install step runs `sha256sum -c` before `tar -xJf`.
+- H-059: every third-party `uses:` across the workflows is pinned to a 40-hex
+  commit SHA.
+- H-060: `pages.yml` grants no `pages: write`/`id-token: write` at the workflow
+  level (comments aside), and both sit under the `deploy` job.
+- H-061: `make check-vendored` passes on the clean tree, and `sha256sum -c`
+  rejects a vendored file with one byte flipped.
+
+Each check was confirmed discriminating by restoring the pre-fix version of its
+file (or removing `third_party/SHA256SUMS`) and seeing the matching `FAIL`
+appear.

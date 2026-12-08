@@ -1,13 +1,13 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-084711
-ledger-hash: 65202
+stamp: 20261208-091811
+ledger-hash: 6802c
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-004656.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-011811.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **0 open BLOCK**, **0 open HOLD**, 0 open opportunities, 51 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **0 open HOLD**, 0 open opportunities, 58 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
@@ -15,16 +15,13 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 
 ### Since the archived report
 
-- H-029 HOLD FIXED (was HOLD OPEN)
-- H-030 WARN FIXED (was WARN OPEN)
-- H-031 WARN FIXED (was WARN OPEN)
-- H-032 WARN FIXED (was WARN OPEN)
-- H-033 WARN FIXED (was WARN OPEN)
-- H-034 NOTE FIXED (was NOTE OPEN)
-- H-035 NOTE FIXED (was NOTE OPEN)
-- H-036 NOTE FIXED (was NOTE OPEN)
-- H-037 NOTE FIXED (was NOTE OPEN)
-- H-038 NOTE FIXED (was NOTE OPEN)
+- H-043 WARN FIXED (was WARN OPEN)
+- H-044 WARN FIXED (was WARN OPEN)
+- H-045 WARN FIXED (was WARN OPEN)
+- H-046 WARN FIXED (was WARN OPEN)
+- H-059 NOTE FIXED (was NOTE OPEN)
+- H-060 NOTE FIXED (was NOTE OPEN)
+- H-061 NOTE FIXED (was NOTE OPEN)
 
 ## Counts
 
@@ -32,8 +29,8 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 |---|---|---|---|---|---|
 | BLOCK | 0 | 4 | 0 | 0 | 4 |
 | HOLD | 0 | 6 | 0 | 0 | 6 |
-| WARN | 4 | 20 | 0 | 0 | 24 |
-| NOTE | 3 | 20 | 4 | 0 | 27 |
+| WARN | 0 | 24 | 0 | 0 | 24 |
+| NOTE | 0 | 23 | 4 | 0 | 27 |
 | OPP | 0 | 1 | 1 | 0 | 2 |
 | all | | | | | 63 |
 
@@ -81,10 +78,10 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-040 HOLD FIXED [auth]: ks_passwd_add writes user names unvalidated into a line-oriented file, so an app that registers a peer-supplied name lets "alice\nadmin" create a second account (`auth/keystore.c:355;auth/nc_auth.c:298`)
 - H-041 WARN FIXED [auth]: The documented inbound caps (NAME 32, LABEL 128, VALUE 256, TOKEN 64) are not enforced on decode, so answers and BEGIN resume tokens up to about 2000 bytes reach the application (`auth/nc_auth.h:93;auth/nc_auth_ia.c:1087`)
 - H-042 WARN FIXED [auth]: ks_keyfile_generate O_TRUNCs an existing identity key with no check, and the 0600 mode is not applied to a pre-existing file (`auth/keystore.c:396;auth/keystore.c:141`)
-- H-043 WARN OPEN [supply]: tools/vendor.sh installs a fetched tarball with no digest or signature check and pins no version, so a tampered or moved upstream is taken on trust (`tools/vendor.sh:188;tools/vendor.sh:237`)
-- H-044 WARN OPEN [supply]: VENDORING.md's first one-liner pipes a fetched script into sh and calls tags immutable, and release.yml repeats a curl-into-sh in every release body (`VENDORING.md:11;.github/workflows/release.yml:78`)
-- H-045 WARN OPEN [supply]: The release job holds contents:write for the whole workflow, builds and tests in the same job, and the checkout persists the token in .git/config (`.github/workflows/release.yml:17;.github/workflows/release.yml:45`)
-- H-046 WARN OPEN [supply]: CI downloads a roughly 150 MB Open Watcom snapshot with no checksum and keys the cache on a tag name (`.github/workflows/ci.yml:244`)
+- H-043 WARN FIXED [supply]: tools/vendor.sh installed a fetched tarball with no digest check, so a tampered or moved upstream was taken on trust (`tools/vendor.sh:206;tools/vendor.sh:218`)
+- H-044 WARN FIXED [supply]: VENDORING.md's first one-liner piped a fetched script into sh and called tags immutable, and the release body repeated a curl-into-sh (`VENDORING.md:23;tools/vendor.sh:9`)
+- H-045 WARN FIXED [supply]: The release job held contents:write for the whole workflow, built and tested in the same job, and the checkout persisted the token in .git/config (`.github/workflows/release.yml:19;.github/workflows/release.yml:113`)
+- H-046 WARN FIXED [supply]: CI downloaded a roughly 150 MB Open Watcom snapshot with no checksum and keyed the cache on a tag name (`.github/workflows/ci.yml:23;.github/workflows/ci.yml:314`)
 - H-047 WARN FIXED [docs]: The repository had no SECURITY file and no disclosure text, so there was no private route to report a vulnerability (`SECURITY.md:1`)
 - H-048 WARN FIXED [privacy]: examples/auth/auth_client.c sends the local $USER as the default login name, contrary to the beacon header's own rule about login names (`examples/auth/auth_client.c:516`)
 - H-049 NOTE FIXED [auth]: An embedded NUL inside a wire string is treated as a record boundary by next_str and value_of, a parse differential with the application's view (no bounds error) (`auth/nc_auth_ia.c:264;auth/nc_auth_ia.c:620`)
@@ -97,9 +94,9 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-056 NOTE FIXED [auth]: The keystore ignores fprintf and fclose results and returns KS_OK on a truncated or failed write (`auth/keystore.c:228;auth/keystore.c:402`)
 - H-057 NOTE FIXED [auth]: Secret-key hex copies are left unwiped on the stack after the keystore uses them (`auth/keystore.c:240;auth/keystore.c:388`)
 - H-058 NOTE ACCEPTED [auth]: The login attempt cap of 6 is per connection, so nothing limits an attacker who reconnects to retry; accepted because the library is socketless and never sees the source address or holds state across connections, so cross-connection rate limiting belongs to the application that owns the socket (`auth/nc_auth.h:79;auth/nc_auth.c:263`)
-- H-059 NOTE OPEN [supply]: CI pins most third-party actions by mutable tag, with only emsdk SHA-pinned, so a hijacked tag runs in CI (`.github/workflows/ci.yml:122`)
-- H-060 NOTE OPEN [supply]: pages.yml grants pages:write and id-token:write to a build job that also runs on pull_request (`.github/workflows/pages.yml:23`)
-- H-061 NOTE OPEN [supply]: The vendored monocypher and modular-make carry no recorded digest, so a later update cannot be checked against a known-good hash (`VENDORING.md:145`)
+- H-059 NOTE FIXED [supply]: CI pinned most third-party actions by mutable tag, with only emsdk SHA-pinned, so a hijacked tag ran in CI (`.github/workflows/ci.yml:33;.github/dependabot.yml:1`)
+- H-060 NOTE FIXED [supply]: pages.yml granted pages:write and id-token:write to a build job that also runs on pull_request (`.github/workflows/pages.yml:75`)
+- H-061 NOTE FIXED [supply]: The vendored monocypher and modular-make carried no recorded digest, so a later change could not be checked against a known-good hash (`third_party/SHA256SUMS:1;module.mk:80`)
 - H-062 NOTE FIXED [auth]: A kdf "none" key file is not checked for the public key matching the secret key on load (`auth/keystore.c:501`)
 - H-063 OPP FIXED [supply]: No fuzz target covered the beacon, STUN, reach, auth decoders, or keystore; a FUZZ_STANDALONE target now exists for each, replayed by the suite and live-fuzzed in a CI matrix job (`tests/fuzz_beacon.c;tests/fuzz_stun.c;tests/fuzz_reach.c;tests/fuzz_auth.c;tests/fuzz_keystore.c;.github/workflows/ci.yml`)
 
@@ -159,10 +156,10 @@ H-039	HOLD	FIXED	auth	A failed 8 MiB Argon2 allocation makes stretch() return an
 H-040	HOLD	FIXED	auth	ks_passwd_add writes user names unvalidated into a line-oriented file, so an app that registers a peer-supplied name lets "alice\nadmin" create a second account	auth/keystore.c:355;auth/nc_auth.c:298	ks_passwd_add rejects a name containing newline, carriage return, space, or NUL	HARDEN/aux-supply-privacy.md#H-014	commit:39ffb7c
 H-041	WARN	FIXED	auth	The documented inbound caps (NAME 32, LABEL 128, VALUE 256, TOKEN 64) are not enforced on decode, so answers and BEGIN resume tokens up to about 2000 bytes reach the application	auth/nc_auth.h:93;auth/nc_auth_ia.c:1087	A 1000-byte answer value or a 200-byte BEGIN token is rejected	HARDEN/aux-supply-privacy.md#H-015	commit:39ffb7c
 H-042	WARN	FIXED	auth	ks_keyfile_generate O_TRUNCs an existing identity key with no check, and the 0600 mode is not applied to a pre-existing file	auth/keystore.c:396;auth/keystore.c:141	Regenerating over an existing key returns KS_ERR, or leaves the file at mode 0600	HARDEN/aux-supply-privacy.md#H-016	commit:39ffb7c
-H-043	WARN	OPEN	supply	tools/vendor.sh installs a fetched tarball with no digest or signature check and pins no version, so a tampered or moved upstream is taken on trust	tools/vendor.sh:188;tools/vendor.sh:237	vendor.sh exits non-zero when the fetched tarball sha256 differs from a pinned value	HARDEN/aux-supply-privacy.md#H-017	-
-H-044	WARN	OPEN	supply	VENDORING.md's first one-liner pipes a fetched script into sh and calls tags immutable, and release.yml repeats a curl-into-sh in every release body	VENDORING.md:11;.github/workflows/release.yml:78	The first documented command pins a tag and verifies a hash rather than piping into a shell	HARDEN/aux-supply-privacy.md#H-018	-
-H-045	WARN	OPEN	supply	The release job holds contents:write for the whole workflow, builds and tests in the same job, and the checkout persists the token in .git/config	.github/workflows/release.yml:17;.github/workflows/release.yml:45	Build and publish are split into separate jobs and the checkout sets persist-credentials: false	HARDEN/aux-supply-privacy.md#H-019	-
-H-046	WARN	OPEN	supply	CI downloads a roughly 150 MB Open Watcom snapshot with no checksum and keys the cache on a tag name	.github/workflows/ci.yml:244	The download step verifies a pinned sha256 before extracting	HARDEN/aux-supply-privacy.md#H-020	-
+H-043	WARN	FIXED	supply	tools/vendor.sh installed a fetched tarball with no digest check, so a tampered or moved upstream was taken on trust	tools/vendor.sh:206;tools/vendor.sh:218	vendor.sh fetches the release asset and its .sha256 and exits non-zero on a mismatched or missing checksum (h_supply.sh H-043)	HARDEN/aux-supply-privacy.md#H-017	commit:aa0f08e
+H-044	WARN	FIXED	supply	VENDORING.md's first one-liner piped a fetched script into sh and called tags immutable, and the release body repeated a curl-into-sh	VENDORING.md:23;tools/vendor.sh:9	The docs, the vendor.sh header, and the release notes document fetch-read-run with no curl-into-sh pipe, and the "immutable" claim is gone (h_supply.sh H-044)	HARDEN/aux-supply-privacy.md#H-018	commit:aa0f08e
+H-045	WARN	FIXED	supply	The release job held contents:write for the whole workflow, built and tested in the same job, and the checkout persisted the token in .git/config	.github/workflows/release.yml:19;.github/workflows/release.yml:113	Build (contents:read) and publish (contents:write, needs:build, no repo code) are separate jobs and every checkout sets persist-credentials: false (h_supply.sh H-045)	HARDEN/aux-supply-privacy.md#H-019	commit:aa0f08e
+H-046	WARN	FIXED	supply	CI downloaded a roughly 150 MB Open Watcom snapshot with no checksum and keyed the cache on a tag name	.github/workflows/ci.yml:23;.github/workflows/ci.yml:314	The snapshot is verified against a pinned sha256 before extraction and the digest is in the cache key (h_supply.sh H-046)	HARDEN/aux-supply-privacy.md#H-020	commit:8c73f5d
 H-047	WARN	FIXED	docs	The repository had no SECURITY file and no disclosure text, so there was no private route to report a vulnerability	SECURITY.md:1	A SECURITY.md exists and names a private reporting channel	HARDEN/aux-supply-privacy.md#H-021	commit:9cf9e46
 H-048	WARN	FIXED	privacy	examples/auth/auth_client.c sends the local $USER as the default login name, contrary to the beacon header's own rule about login names	examples/auth/auth_client.c:516	Without --user the name sent is a neutral default such as "player"	HARDEN/aux-supply-privacy.md#H-022	commit:39ffb7c
 H-049	NOTE	FIXED	auth	An embedded NUL inside a wire string is treated as a record boundary by next_str and value_of, a parse differential with the application's view (no bounds error)	auth/nc_auth_ia.c:264;auth/nc_auth_ia.c:620	unpack rejects a record containing a 0x00 byte	HARDEN/aux-supply-privacy.md#H-023	commit:39ffb7c
@@ -175,9 +172,9 @@ H-055	NOTE	ACCEPTED	privacy	The beacon instance and identity key are stable iden
 H-056	NOTE	FIXED	auth	The keystore ignores fprintf and fclose results and returns KS_OK on a truncated or failed write	auth/keystore.c:228;auth/keystore.c:402	A write that fails mid-file returns KS_ERR	HARDEN/aux-supply-privacy.md#H-030	commit:39ffb7c
 H-057	NOTE	FIXED	auth	Secret-key hex copies are left unwiped on the stack after the keystore uses them	auth/keystore.c:240;auth/keystore.c:388	crypto_wipe covers the hex buffers before the function returns	HARDEN/aux-supply-privacy.md#H-031	commit:39ffb7c
 H-058	NOTE	ACCEPTED	auth	The login attempt cap of 6 is per connection, so nothing limits an attacker who reconnects to retry; accepted because the library is socketless and never sees the source address or holds state across connections, so cross-connection rate limiting belongs to the application that owns the socket	auth/nc_auth.h:79;auth/nc_auth.c:263	The library tracks failed attempts across connections from one source	HARDEN/aux-supply-privacy.md#H-032	-
-H-059	NOTE	OPEN	supply	CI pins most third-party actions by mutable tag, with only emsdk SHA-pinned, so a hijacked tag runs in CI	.github/workflows/ci.yml:122	Every third-party action is pinned by commit SHA	HARDEN/aux-supply-privacy.md#H-033	-
-H-060	NOTE	OPEN	supply	pages.yml grants pages:write and id-token:write to a build job that also runs on pull_request	.github/workflows/pages.yml:23	The write scopes sit only on the deploy job, not the PR-triggered build	HARDEN/aux-supply-privacy.md#H-034	-
-H-061	NOTE	OPEN	supply	The vendored monocypher and modular-make carry no recorded digest, so a later update cannot be checked against a known-good hash	VENDORING.md:145	A digest file records the vendored versions and CI checks it	HARDEN/aux-supply-privacy.md#H-035	-
+H-059	NOTE	FIXED	supply	CI pinned most third-party actions by mutable tag, with only emsdk SHA-pinned, so a hijacked tag ran in CI	.github/workflows/ci.yml:33;.github/dependabot.yml:1	Every third-party action across the workflows is pinned to a 40-hex commit SHA, and dependabot.yml keeps the pins current (h_supply.sh H-059)	HARDEN/aux-supply-privacy.md#H-033	commit:8c73f5d
+H-060	NOTE	FIXED	supply	pages.yml granted pages:write and id-token:write to a build job that also runs on pull_request	.github/workflows/pages.yml:75	The workflow level is contents:read and the two write scopes sit only on the deploy job (h_supply.sh H-060)	HARDEN/aux-supply-privacy.md#H-034	commit:8c73f5d
+H-061	NOTE	FIXED	supply	The vendored monocypher and modular-make carried no recorded digest, so a later change could not be checked against a known-good hash	third_party/SHA256SUMS:1;module.mk:80	third_party/SHA256SUMS records the digests and make check-vendored (run in CI) verifies them (h_supply.sh H-061)	HARDEN/aux-supply-privacy.md#H-035	commit:39ee3cc
 H-062	NOTE	FIXED	auth	A kdf "none" key file is not checked for the public key matching the secret key on load	auth/keystore.c:501	Loading a key file whose pk does not match its sk is rejected	HARDEN/aux-supply-privacy.md#H-036	commit:39ffb7c
 H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth decoders, or keystore; a FUZZ_STANDALONE target now exists for each, replayed by the suite and live-fuzzed in a CI matrix job	tests/fuzz_beacon.c;tests/fuzz_stun.c;tests/fuzz_reach.c;tests/fuzz_auth.c;tests/fuzz_keystore.c;.github/workflows/ci.yml	Each parser fuzz target builds and replays its corpus in CI (make run-tests) and runs a live libFuzzer session; reviewer-run 20s sessions were clean under ASan/UBSan	HARDEN/aux-supply-privacy.md#H-037	commit:7b8a33b
 ```

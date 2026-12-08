@@ -419,3 +419,51 @@ Harness-reproducible (compile the file with libc and the named dependencies, fee
 Reasoned-only (CI, supply, privacy, or docs checks, not harnesses): H-018, H-019, H-020, H-021, H-022, H-027, H-028, H-029, H-031, H-032, H-033, H-034, H-035, H-036, H-037. For H-018, H-019, H-020, H-033, and H-034, a check is a grep or a workflow-file review, and the falsifiers above name the exact text that would change the verdict.
 
 Nothing in this file was run. Every scenario is from the lines cited.
+
+## ROUND 5 (fixes), commits aa0f08e, 8c73f5d, 39ee3cc
+
+The seven open supply-chain rows (ledger H-043..H-046, H-059..H-061; this file's
+H-017..H-020, H-033..H-035) are fixed. The reasoned-only grep and workflow checks
+are now runnable, bundled in HARDEN/harness/h_supply.sh (build and run line in
+HARDEN/harness/README.md). Each check was confirmed discriminating by restoring
+the pre-fix version of its file, or removing third_party/SHA256SUMS, and seeing
+the matching FAIL appear.
+
+### What changed
+
+- H-043 (vendor.sh integrity): a release attaches a self-built source tarball
+  and its .sha256. vendor.sh fetches the asset and the checksum, verifies the
+  digest before unpacking, and dies on a mismatch or a missing checksum rather
+  than falling back to an unverified download. The digest is recorded in the
+  generated VENDORED.md. An owner decision: a hashed asset, not a signature, and
+  not the GitHub on-demand archive, whose bytes are not stable over time.
+- H-044 (docs): VENDORING.md, the vendor.sh header, and the release notes drop
+  the curl-into-sh pipe for fetch-read-run, and the "immutable commit" claim is
+  replaced with the truth that a tag is stable only until the maintainer moves
+  it, and that vendor.sh verifies the tarball regardless.
+- H-045 (release token): release.yml splits into a read-only build job that
+  compiles, tests, and produces the asset and notes, and a publish job that
+  holds contents:write, runs no repository code (no checkout), and only attaches
+  the artifact. Every checkout sets persist-credentials: false.
+- H-046 (toolchain): the Open Watcom snapshot is downloaded to a file and
+  checked against a pinned sha256 before extraction, with the digest folded into
+  the cache key. The digest came from the release asset's recorded sha256.
+- H-059 (action pinning): every third-party action across ci.yml, release.yml,
+  and pages.yml is pinned to a full commit SHA with a version comment, and a new
+  .github/dependabot.yml keeps the pins current. upload-artifact, which was used
+  at two majors, is unified.
+- H-060 (Pages scopes): pages.yml drops to contents:read at the workflow level
+  and grants pages:write and id-token:write only to the deploy job, so the
+  pull-request-triggered build never holds a deploy token.
+- H-061 (vendored digests): third_party/SHA256SUMS records the sha256 of the
+  vendored monocypher sources and the modular-make GNUmakefile; make
+  check-vendored runs sha256sum -c and is wired into the CI lint job.
+
+### Not covered
+
+- The release and pages workflows are not triggered here; their correctness on a
+  real tag is by inspection plus the structural falsifiers in h_supply.sh. No tag
+  was pushed and no release cut.
+- Signing (minisign or an SSH signature over the tag) was deliberately not added.
+  It can layer onto the published asset later without changing vendor.sh's fetch
+  path.

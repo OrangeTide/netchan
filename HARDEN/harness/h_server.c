@@ -12,8 +12,11 @@
 #include <string.h>
 
 /* The core's fill_random consults this hook when NC_SERVER_FILL_HOOK is set.
- * It must be defined before nc_server.c is included so the extern resolves. */
+ * The hook is defined below the include so it can use FILL_OK and FILL_ERR;
+ * fill_random calls it at run time, so the definition order does not matter. */
 static int g_fill_fail = 0;
+
+#include "nc_server.c"
 
 int
 nc_server_fill_hook(uint8_t *buf, size_t n)
@@ -22,13 +25,11 @@ nc_server_fill_hook(uint8_t *buf, size_t n)
     size_t i;
 
     if (g_fill_fail)
-        return -1;                      /* FILL_ERR */
+        return FILL_ERR;
     for (i = 0; i < n; i++)
         buf[i] = ctr++;                 /* distinct bytes each call, never zero-run */
-    return 0;                           /* FILL_OK */
+    return FILL_OK;
 }
-
-#include "nc_server.c"
 
 static uint32_t now = 100000;
 
