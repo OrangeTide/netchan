@@ -1626,6 +1626,66 @@ test_content_type_truncation(void)
     PASS();
 }
 
+/* A message too large for one datagram is fragmented by the sender and put back
+ * together by the receiver. A small MTU forces the split. This guards the
+ * default (reassembly-on) path; the NETCHAN_NO_REASSEMBLY build has its own
+ * test that the same message is instead dropped. */
+static void
+test_fragmented_reassembly(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10060);
+    struct nc_addr saddr = make_addr(0x7f000001, 20060);
+    struct netchan_cfg cfg;
+    struct netchan_event ev;
+    struct netchan_chan *cs, *srv = NULL;
+    uint8_t msg[200];
+    uint8_t buf[256];
+    int rd = -1;
+    size_t i;
+
+    TEST(fragmented_reassembly);
+    CHECK(client && server, "alloc failed");
+
+    /* The receiver places each fragment at its own max_frag_payload stride, so
+     * both ends must share the MTU for reassembly to line up. */
+    netchan_cfg_default(&cfg);
+    cfg.mtu = 80;                 /* well under the message, forces a split */
+    netchan_config(client, &cfg);
+    netchan_config(server, &cfg);
+
+    establish(client, server, &caddr, &saddr);
+
+    cs = netchan_chan_open(client, NETCHAN_UNRELIABLE, NETCHAN_DIR_SEND, "f");
+    CHECK(cs != NULL, "chan_open failed");
+    pump(client, server, &caddr);
+    pump(server, client, &saddr);
+    while (netchan_poll(server, &ev))
+        if (ev.type == NETCHAN_EV_CHAN_OPEN && ev.ch)
+            srv = ev.ch;
+    while (netchan_poll(client, &ev)) {}
+    CHECK(srv != NULL, "server did not get the channel");
+
+    for (i = 0; i < sizeof(msg); i++)
+        msg[i] = (uint8_t)(i * 7 + 1);
+    CHECK(netchan_chan_write(cs, msg, sizeof(msg)) == (int)sizeof(msg),
+          "write failed");
+    pump(client, server, &caddr);
+
+    while (netchan_poll(server, &ev))
+        if (ev.type == NETCHAN_EV_DATA && ev.ch)
+            rd = netchan_chan_read(ev.ch, buf, sizeof(buf));
+
+    CHECK(rd == (int)sizeof(msg), "reassembled message wrong size");
+    CHECK(memcmp(buf, msg, sizeof(msg)) == 0, "reassembled bytes mismatch");
+    CHECK(netchan_frags_dropped(server) == 0, "a reassembled message was counted as dropped");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
 /* Phase 3: the per-connection footprint scales with the sizing, so a shard
  * pays for the players it chose to support rather than a compile-time maximum. */
 static void
@@ -1755,6 +1815,7 @@ main(void)
     test_redirect_preconditions();
     test_cookie_handshake();
     test_cookie_challenge_builder();
+    test_fragmented_reassembly();
     test_sizing_footprint();
     test_small_profile_handshake_and_data();
 

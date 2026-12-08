@@ -173,6 +173,12 @@ void netchan_config(struct netchan_conn *c, const struct netchan_cfg *cfg);
 int netchan_state(struct netchan_conn *c);
 uint32_t netchan_id(struct netchan_conn *c);
 
+/** Fragments dropped because they could not be reassembled. Always zero unless
+ * the library was built with NETCHAN_NO_REASSEMBLY, which compiles the
+ * reassembly path out: such a build drops a fragmented message and counts it
+ * here rather than putting it back together. */
+uint32_t netchan_frags_dropped(struct netchan_conn *c);
+
 int netchan_connect(struct netchan_conn *c, const struct nc_addr *addr);
 int netchan_accept(struct netchan_conn *c);
 

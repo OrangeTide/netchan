@@ -63,6 +63,22 @@ $(netchan_test_RUN)
 endef
 TEST_TARGETS += netchan_test
 
+# --- the core built with reassembly compiled out (NETCHAN_NO_REASSEMBLY) ---
+# A unity translation unit: it #includes netchan.c with the option on, so it
+# carries its own core at the smaller layout rather than linking netchan_core,
+# which is built the normal way. Proves the option both builds and behaves: a
+# single-datagram message still crosses, a fragmented one is dropped and
+# counted. Socketless, so it runs under wasm like the other core tests.
+EXECUTABLES += netchan_noreasm_test
+netchan_noreasm_test_DIR := $(ROOT)
+netchan_noreasm_test_SRCS = netchan_noreasm_test.c
+netchan_noreasm_test_CPPFLAGS = $(NETCHAN_SRC_INC)
+netchan_noreasm_test_LDFLAGS.Emscripten = -sWASM_ASYNC_COMPILATION=0
+define netchan_noreasm_test_TESTCMD
+$(netchan_noreasm_test_RUN)
+endef
+TEST_TARGETS += netchan_noreasm_test
+
 # --- the fuzz harness, replaying its checked-in corpus ---
 # Built with FUZZ_STANDALONE, which supplies a main() that feeds each file to
 # the same entry point libFuzzer drives. That keeps the corpus useful to every

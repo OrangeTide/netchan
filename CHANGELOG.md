@@ -52,6 +52,14 @@ design and the arc.
   the 216 KB default. Per-channel queue depths stay compile-time for now; the
   knobs here are the buffer pool and the channel count, which hold essentially
   all of the footprint. No wire change.
+- A build option, `NETCHAN_NO_REASSEMBLY`, that compiles out fragment
+  reassembly for a smaller footprint and a smaller attack surface on a shard
+  whose messages fit one datagram. With it set, a received fragment is dropped
+  and counted rather than reassembled; the new `netchan_frags_dropped` accessor
+  reports the count, and is present (reading zero) in the default build too. The
+  sender still fragments, so the option is only about what a build is willing to
+  receive. It removes the per-channel fragment slots, about 18 KB off the
+  default connection. No wire change.
 
 ### Changed
 

@@ -270,7 +270,9 @@ struct netchan_chan {
     struct nc_recv_entry recv_queue[NC_RECV_QUEUE];
     int      rq_head, rq_tail;
     struct nc_reorder reorder[NC_REORDER_SLOTS];
+#ifndef NETCHAN_NO_REASSEMBLY
     struct nc_frag_asm frags[NC_FRAG_SLOTS];
+#endif
     uint8_t  need_ack;
     uint16_t ack_seq;
     uint8_t  need_window_update;
@@ -328,6 +330,8 @@ struct netchan_conn {
     uint32_t rtt_min_ms;
     uint32_t pkts_sent;
     uint32_t pkts_recv;
+    uint32_t frags_dropped;   /* fragments dropped unreassembled (see the
+                               * NETCHAN_NO_REASSEMBLY build option) */
     struct netchan_cfg cfg;
 
     struct netchan_chan *channels[NC_MAX_CHANNELS];
@@ -637,8 +641,10 @@ chan_reset_bufs(struct netchan_chan *ch)
         ch->recv_queue[i].buf = NC_NOBUF;
     for (int i = 0; i < NC_REORDER_SLOTS; i++)
         ch->reorder[i].buf = NC_NOBUF;
+#ifndef NETCHAN_NO_REASSEMBLY
     for (int i = 0; i < NC_FRAG_SLOTS; i++)
         ch->frags[i].buf = NC_NOBUF;
+#endif
 }
 
 static struct netchan_chan *
@@ -690,8 +696,10 @@ chan_free(struct netchan_chan *ch)
         pool_put(c, ch->recv_queue[i].buf);
     for (int i = 0; i < NC_REORDER_SLOTS; i++)
         pool_put(c, ch->reorder[i].buf);
+#ifndef NETCHAN_NO_REASSEMBLY
     for (int i = 0; i < NC_FRAG_SLOTS; i++)
         pool_put(c, ch->frags[i].buf);
+#endif
     if (c) {
         c->channels[ch->id] = NULL;
         c->chan_used[ch - c->chan_pool] = 0;
@@ -741,6 +749,7 @@ chan_deliver_reordered(struct netchan_chan *ch)
  * Fragment reassembly
  ****************************************************************/
 
+#ifndef NETCHAN_NO_REASSEMBLY
 static struct nc_frag_asm *
 frag_find(struct netchan_chan *ch, uint16_t seq)
 {
@@ -780,6 +789,7 @@ frag_free(struct netchan_chan *ch, struct nc_frag_asm *f)
     memset(f, 0, sizeof(*f));
     f->buf = NC_NOBUF;
 }
+#endif /* NETCHAN_NO_REASSEMBLY */
 
 /****************************************************************
  * Frame processing
@@ -1077,6 +1087,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
             chan_recv_enqueue(ch, payload, data_len);
             ev_push(c, NETCHAN_EV_DATA, ch);
         } else {
+#ifndef NETCHAN_NO_REASSEMBLY
             struct nc_frag_asm *f = frag_find(ch, seq);
             if (!f) f = frag_alloc(ch, seq, frag_total);
             if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
@@ -1103,6 +1114,13 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                     }
                 }
             }
+#else
+            /* Reassembly compiled out: a fragment cannot be put back together,
+             * so it is dropped and counted. The sender avoids this by keeping
+             * messages inside one datagram. */
+            (void)frag_idx;
+            c->frags_dropped++;
+#endif
         }
         return 8 + data_len;
     }
@@ -1133,6 +1151,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
         }
     } else {
         /* fragmented reliable */
+#ifndef NETCHAN_NO_REASSEMBLY
         struct nc_frag_asm *f = frag_find(ch, seq);
         if (!f) f = frag_alloc(ch, seq, frag_total);
         if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
@@ -1178,6 +1197,13 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                 }
             }
         }
+#else
+        /* Reassembly compiled out: drop the fragment and count it. The reliable
+         * stream does not advance past it, which is the documented cost of
+         * disabling reassembly on a channel a peer still fragments to. */
+        (void)frag_idx;
+        c->frags_dropped++;
+#endif
     }
 
     ch->need_ack = 1;
@@ -1522,6 +1548,12 @@ uint32_t
 netchan_id(struct netchan_conn *c)
 {
     return c->local_id;
+}
+
+uint32_t
+netchan_frags_dropped(struct netchan_conn *c)
+{
+    return c ? c->frags_dropped : 0;
 }
 
 int
