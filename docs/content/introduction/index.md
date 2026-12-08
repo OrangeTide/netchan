@@ -11,5 +11,5 @@ The library is portable C11 with no dependencies beyond the C library. It alloca
 
 C is not the only way in. A thin shim exposes the same surface to Lua and Free Pascal, so a game can script its networking or write it in Pascal without leaving the library. The [language bindings](../bindings/) page covers both.
 
-Some limits are deliberate. There is no congestion control, so a sender that outruns the link will lose packets rather than back off. There is no built-in defense against a forged source address or a traffic amplifier, which is the transport's and the application's concern. A connection id identifies a session but authenticates nothing; the `crypto/` and `auth/` layers exist for when identity matters.
+Some of the limits are deliberate. There is no congestion control, so a sender that outruns the link will lose packets rather than back off. There is no built-in defense against a forged source address or a traffic amplifier, which is the transport's and the application's concern. A connection id identifies a session but authenticates nothing; the `crypto/` and `auth/` layers exist for when identity matters.
 
