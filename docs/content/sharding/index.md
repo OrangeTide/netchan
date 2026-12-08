@@ -37,8 +37,10 @@ allocations and no per-packet heap traffic. The demux a server does, reading the
 connection id from a datagram with `netchan_peek_id` and finding the matching
 connection, is a linear scan in the example server. Over a few hundred
 connections at a few thousand packets a second that is a couple of million
-comparisons a second, which is free. Neither the per-connection footprint nor
-the linear scan is worth optimizing until a shard holds thousands, not hundreds.
+comparisons a second, which is free, so the example's scan is nothing to rewrite
+at this scale. A real server layer would not scan at all, and the reason is in
+the next section: the server mints the connection id, so the lookup is a direct
+index, not a search.
 
 ## What the use case still asks for
 
@@ -57,6 +59,17 @@ claims. The path challenge added for migration in 0.12 already proves the
 mechanism; admission is the same idea moved to the front of the handshake. This
 is the piece that turns the hand-rolled peer table into a server layer worth
 sharing between shards.
+
+That layer owns the lookup, and it should be a direct index from the first line,
+not a scan that is optimized later. The server mints the connection id it hands
+each client, so it owns the key space: encode the peer's slot in the low bits of
+the id and keep random bits above, and demux becomes `peers[id & mask]` followed
+by a compare of the full id, which rejects a stale or forged id in the same
+step. A hash keyed on the raw id works too. Either way the constant-time lookup
+is a handful of lines that come with the layer, not a separate task to defer.
+Demux keys on the id, never the source address, so several clients behind one
+NAT are told apart and a first `INIT`, which carries the client's own id and
+matches nothing, falls through to the admission path.
 
 **Bandwidth that stays inside a budget.** netchan has per-channel flow-control
 windows and reports round-trip time and retransmit counts, but it runs no
@@ -147,7 +160,8 @@ every client already decodes it.
 Finishing the redirect is the first step because it de-risks the sharding model
 early and is small and self-contained. The admission cookie and the server layer
 it lives in come next, since that is what lets a shard face untrusted clients at
-all. Start-time sizing of the per-connection pools and an O(1) demux are real
-but can wait, because neither bites until a shard is much larger than a few
-hundred. Congestion control stays in the application until it is clear every
-shard writes the same one.
+all. The layer's constant-time demux is part of building it, not a later item,
+as the admission section explains. What genuinely can wait is start-time sizing
+of the per-connection pools, which does not bite until a shard is much larger
+than a few hundred, and congestion control, which stays in the application until
+it is clear every shard writes the same one.
