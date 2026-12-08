@@ -736,7 +736,10 @@ chan_deliver_reordered(struct netchan_chan *ch)
         struct nc_reorder *r = &ch->reorder[slot];
         if (!r->valid || r->seq != ch->recv_seq)
             break;
-        chan_recv_enqueue(ch, pool_ptr(ch->conn, r->buf), r->len);
+        /* Stop if it cannot be stored right now; keep this slot and the ones
+         * behind it for a later drain rather than dropping them (H-002). */
+        if (chan_recv_enqueue(ch, pool_ptr(ch->conn, r->buf), r->len) != NETCHAN_OK)
+            break;
         ev_push(ch->conn, NETCHAN_EV_DATA, ch);
         pool_put(ch->conn, r->buf);
         r->buf = NC_NOBUF;
@@ -1132,10 +1135,16 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
     if (frag_total <= 1) {
         /* unfragmented */
         if (seq == ch->recv_seq) {
-            chan_recv_enqueue(ch, payload, data_len);
-            ev_push(c, NETCHAN_EV_DATA, ch);
-            ch->recv_seq++;
-            chan_deliver_reordered(ch);
+            /* Only advance and acknowledge if the message was actually stored.
+             * A full ring or empty pool means not-received, not received: leave
+             * recv_seq (and so the ACK below) where it is and let the sender
+             * retransmit once the reader has drained. See
+             * HARDEN/DESIGN-reliable-backpressure.md. */
+            if (chan_recv_enqueue(ch, payload, data_len) == NETCHAN_OK) {
+                ev_push(c, NETCHAN_EV_DATA, ch);
+                ch->recv_seq++;
+                chan_deliver_reordered(ch);
+            }
         } else {
             int16_t diff = (int16_t)(seq - ch->recv_seq);
             if (diff > 0 && diff < NC_REORDER_SLOTS) {
@@ -1176,12 +1185,15 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                             memmove(base + pos, base + i * fp, f->offsets[i]);
                         pos += f->offsets[i];
                     }
-                    /* deliver in order */
+                    /* deliver in order; only advance and ack if stored, so a
+                     * full receiver backpressures the sender into retransmit
+                     * rather than dropping the message (H-002). */
                     if (seq == ch->recv_seq) {
-                        chan_recv_enqueue(ch, base, pos);
-                        ev_push(c, NETCHAN_EV_DATA, ch);
-                        ch->recv_seq++;
-                        chan_deliver_reordered(ch);
+                        if (chan_recv_enqueue(ch, base, pos) == NETCHAN_OK) {
+                            ev_push(c, NETCHAN_EV_DATA, ch);
+                            ch->recv_seq++;
+                            chan_deliver_reordered(ch);
+                        }
                     } else {
                         int16_t diff = (int16_t)(seq - ch->recv_seq);
                         if (diff > 0 && diff < NC_REORDER_SLOTS) {
