@@ -95,3 +95,17 @@ frames cannot drain the whole pool, leaving at least half for the send path
 (H-008); a stream channel is retransmitted when its ACK is lost (H-016). Open:
 the matching check prints a diagnostic and the program returns non-zero. Fixed:
 `survived`.
+
+## h_core_events.c  (core H-010, event-ring overflow drops DISCONNECTED)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_events.c -o h_core_events
+./h_core_events
+```
+
+Feeds one datagram of 20 zero-length in-order reliable DATA frames followed by a
+DISCONNECT, then polls every event. Open: the 20 data events filled the 15-entry
+ring and the DISCONNECTED event was dropped (`data events=15 disconnect=0`).
+Fixed: the data events coalesce to one and the disconnect is delivered from the
+poll sideband (`data events=1 disconnect=1`), `survived`.

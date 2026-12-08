@@ -287,6 +287,9 @@ struct netchan_chan {
     uint8_t  need_ack;
     uint16_t ack_seq;
     uint8_t  need_window_update;
+    uint8_t  ev_data_pending;  /* an EV_DATA for this channel is already queued;
+                                * coalesce further ones so a data burst cannot
+                                * flood the event ring (H-010) */
 
     /* stats counters */
     uint32_t msgs_sent;
@@ -373,6 +376,10 @@ struct netchan_conn {
 
     struct netchan_event events[NC_EVENT_QUEUE];
     int ev_head, ev_tail;
+    uint8_t disconnect_pending;  /* a DISCONNECTED must still be delivered;
+                                  * netchan_poll surfaces it once after the ring
+                                  * drains, so a full ring cannot swallow the one
+                                  * event the caller needs to reap (H-010) */
 
     uint8_t ctrl_buf[NC_CTRL_BUF_SIZE];
     size_t  ctrl_len;
@@ -484,13 +491,27 @@ pool_ptr(struct netchan_conn *c, int idx)
 static void
 ev_push(struct netchan_conn *c, int type, struct netchan_chan *ch)
 {
-    int next = (c->ev_tail + 1) % NC_EVENT_QUEUE;
+    int next;
+
+    /* Coalesce data events: EV_DATA only says "this channel has data to read",
+     * which the caller answers by draining the channel, so one queued per
+     * channel is enough. Suppressing the rest keeps a data burst from filling
+     * the ring and crowding out lifecycle events (H-010). The flag is cleared
+     * when the event is polled. */
+    if (type == NETCHAN_EV_DATA && ch && ch->ev_data_pending)
+        return;
+
+    next = (c->ev_tail + 1) % NC_EVENT_QUEUE;
     if (next == c->ev_head)
         return;
     memset(&c->events[c->ev_tail], 0, sizeof(c->events[0]));
     c->events[c->ev_tail].type = type;
     c->events[c->ev_tail].ch = ch;
     c->ev_tail = next;
+    /* Set the flag only after the push lands, or a dropped event would
+     * suppress every later EV_DATA for this channel forever. */
+    if (type == NETCHAN_EV_DATA && ch)
+        ch->ev_data_pending = 1;
 }
 
 static void
@@ -974,7 +995,7 @@ process_disconnect(struct netchan_conn *c, const uint8_t *p, size_t len)
     case NETCHAN_STATE_CONNECTING:
     case NETCHAN_STATE_CONNECTED:
         c->state = NETCHAN_STATE_CLOSED;
-        ev_push(c, NETCHAN_EV_DISCONNECTED, NULL);
+        c->disconnect_pending = 1;
         break;
     case NETCHAN_STATE_CLOSING:
         c->state = NETCHAN_STATE_CLOSED;
@@ -2036,7 +2057,7 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
         if (elapsed >= NC_CONNECT_RETRY_MS) {
             if (c->connect_attempts >= NC_CONNECT_RETRIES) {
                 c->state = NETCHAN_STATE_CLOSED;
-                ev_push(c, NETCHAN_EV_DISCONNECTED, NULL);
+                c->disconnect_pending = 1;
                 return NETCHAN_ERR;
             }
             ctrl_connect_init(c);
@@ -2064,7 +2085,7 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
         if (elapsed >= NC_CONNECT_RETRY_MS) {
             if (c->connect_attempts >= NC_CONNECT_RETRIES) {
                 c->state = NETCHAN_STATE_CLOSED;
-                ev_push(c, NETCHAN_EV_DISCONNECTED, NULL);
+                c->disconnect_pending = 1;
                 return NETCHAN_ERR;
             }
             ctrl_connect_redirect(c, c->redirect_new_id, &c->redirect_to);
@@ -2083,7 +2104,7 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
 
         if (idle >= c->cfg.idle_timeout_ms) {
             c->state = NETCHAN_STATE_CLOSED;
-            ev_push(c, NETCHAN_EV_DISCONNECTED, NULL);
+            c->disconnect_pending = 1;
             return NETCHAN_ERR;
         }
         remain = c->cfg.idle_timeout_ms - idle;
@@ -2337,14 +2358,30 @@ netchan_chan_read(struct netchan_chan *ch, void *buf, size_t buflen)
 int
 netchan_poll(struct netchan_conn *c, struct netchan_event *ev)
 {
-    if (c->ev_head == c->ev_tail) {
-        if (ev) ev->type = NETCHAN_EV_NONE;
-        return 0;
+    if (c->ev_head != c->ev_tail) {
+        struct netchan_event *stored = &c->events[c->ev_head];
+        /* Re-arm coalescing: once the caller has taken this channel's data
+         * event, a later arrival may queue a fresh one. */
+        if (stored->type == NETCHAN_EV_DATA && stored->ch)
+            stored->ch->ev_data_pending = 0;
+        if (ev)
+            *ev = *stored;
+        c->ev_head = (c->ev_head + 1) % NC_EVENT_QUEUE;
+        return 1;
     }
-    if (ev)
-        *ev = c->events[c->ev_head];
-    c->ev_head = (c->ev_head + 1) % NC_EVENT_QUEUE;
-    return 1;
+    /* Ring drained. A pending disconnect is delivered here, once, so it is
+     * never lost to a full ring; it arrives after any buffered events, which
+     * lets the caller finish reading before it reaps (H-010). */
+    if (c->disconnect_pending) {
+        c->disconnect_pending = 0;
+        if (ev) {
+            memset(ev, 0, sizeof(*ev));
+            ev->type = NETCHAN_EV_DISCONNECTED;
+        }
+        return 1;
+    }
+    if (ev) ev->type = NETCHAN_EV_NONE;
+    return 0;
 }
 
 /****************************************************************
