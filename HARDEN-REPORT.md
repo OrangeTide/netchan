@@ -1,19 +1,17 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-044103
-ledger-hash: 595b4
+stamp: 20261208-045406
+ledger-hash: 5a04e
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-044103.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-045406.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **1 open BLOCK**, **4 open HOLD**, 1 open opportunities, 18 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **4 open HOLD**, 1 open opportunities, 23 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
 
-- **BLOCK H-002** (core): A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit  
-  where: `src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707`; writers: -
 - **HOLD H-004** (core): All frame authority rests on the plaintext 32-bit conn_id, so an on-path attacker who has seen one datagram can send DATA from its own address, pass the migration nonce round trip, and move the session to itself; the mitigation is the nc_crypto decorator sealing every datagram  
   where: `src/netchan.c:1683;src/netchan.c:995`; writers: -
 - **HOLD H-018** (crypto): A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it  
@@ -27,51 +25,40 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 
 ### Since the archived report
 
-- H-039 HOLD FIXED (was HOLD OPEN)
-- H-040 HOLD FIXED (was HOLD OPEN)
-- H-041 WARN FIXED (was WARN OPEN)
-- H-042 WARN FIXED (was WARN OPEN)
-- H-048 WARN FIXED (was WARN OPEN)
-- H-049 NOTE FIXED (was NOTE OPEN)
-- H-050 NOTE FIXED (was NOTE OPEN)
-- H-051 NOTE FIXED (was NOTE OPEN)
-- H-052 NOTE FIXED (was NOTE OPEN)
-- H-053 NOTE FIXED (was NOTE OPEN)
-- H-054 NOTE ACCEPTED (was NOTE OPEN)
-- H-055 NOTE ACCEPTED (was NOTE OPEN)
-- H-056 NOTE FIXED (was NOTE OPEN)
-- H-057 NOTE FIXED (was NOTE OPEN)
-- H-058 NOTE ACCEPTED (was NOTE OPEN)
-- H-062 NOTE FIXED (was NOTE OPEN)
+- H-002 BLOCK FIXED (was BLOCK OPEN)
+- H-007 WARN FIXED (was WARN OPEN)
+- H-009 WARN FIXED (was WARN OPEN)
+- H-012 WARN FIXED (was WARN OPEN)
+- H-015 NOTE FIXED (was NOTE OPEN)
 
 ## Counts
 
 | sev | OPEN | FIXED | ACCEPTED | RETIRED | all |
 |---|---|---|---|---|---|
-| BLOCK | 1 | 3 | 0 | 0 | 4 |
+| BLOCK | 0 | 4 | 0 | 0 | 4 |
 | HOLD | 4 | 2 | 0 | 0 | 6 |
-| WARN | 20 | 4 | 0 | 0 | 24 |
-| NOTE | 15 | 8 | 4 | 0 | 27 |
+| WARN | 17 | 7 | 0 | 0 | 24 |
+| NOTE | 14 | 9 | 4 | 0 | 27 |
 | OPP | 1 | 1 | 0 | 0 | 2 |
 | all | | | | | 63 |
 
 ## Every finding, one line
 
 - H-001 BLOCK FIXED [core]: Fragment reassembly bounded each fragment's start offset against max_msg but not its own length, so a crafted fragment 0 of up to max_msg bytes passed and compaction memmoved the next fragment past the pool buffer (attacker bytes out of bounds) (`src/netchan.c:1094;src/netchan.c:1162`)
-- H-002 BLOCK OPEN [core]: A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit (`src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707`)
+- H-002 BLOCK FIXED [core]: A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit (`src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707`)
 - H-003 BLOCK FIXED [core]: nc_compute_layout multiplied the pool dimensions with no overflow check, so an overflowing sizing wrapped to a small total and netchan_open_sized returned a non-NULL undersized connection, against the header's "NULL on a bad sizing" (`src/netchan.c:404;src/netchan.c:1465`)
 - H-004 HOLD OPEN [core]: All frame authority rests on the plaintext 32-bit conn_id, so an on-path attacker who has seen one datagram can send DATA from its own address, pass the migration nonce round trip, and move the session to itself; the mitigation is the nc_crypto decorator sealing every datagram (`src/netchan.c:1683;src/netchan.c:995`)
 - H-005 WARN OPEN [core]: Partial fragment reassemblies never expire: 4 incomplete messages per channel pin the frag slots and their pool buffers forever, so ordinary unreliable loss eventually blocks all later fragmented messages on that channel (`src/netchan.c:768;src/netchan.c:1091`)
 - H-006 WARN OPEN [core]: Out-of-order reliable frames (seq in recv+1..+63) each take a pool buffer with no reaper, so 63 forged frames pin the pool and local writes then return NOMEM; the first copy of a seq wins, so forged content displaces the genuine frame (`src/netchan.c:1137;src/netchan.c:2139`)
-- H-007 WARN OPEN [core]: ACK retires reliable outgoing entries that were never transmitted (no frag_sent check), counting them acked and freeing their buffers, so a forged early ACK drops a message the sender still owed (`src/netchan.c:1228`)
+- H-007 WARN FIXED [core]: ACK retires reliable outgoing entries that were never transmitted (no frag_sent check), counting them acked and freeing their buffers, so a forged early ACK drops a message the sender still owed (`src/netchan.c:1280`)
 - H-008 WARN OPEN [core]: At recv_seq wrap to 0 the ACK carries 0 meaning seq 0 received, so a duplicate of 65535 makes the sender retire an unreceived seq 0 (`src/netchan.c:1210;src/netchan.c:1233`)
-- H-009 WARN OPEN [core]: Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED (`src/netchan.c:880;src/netchan.c:855;src/netchan.c:1005`)
+- H-009 WARN FIXED [core]: Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED (`src/netchan.c:884;src/netchan.c:904;src/netchan.c:1038`)
 - H-010 WARN OPEN [core]: The event ring holds 15 usable entries and silently drops the overflow, so one datagram carrying 20 zero-length in-order DATA frames then a DISCONNECT loses the DISCONNECTED event the app needs to reap (`src/netchan.c:461;src/netchan.c:938`)
 - H-011 WARN OPEN [core]: A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector) (`src/netchan.c:1376;src/netchan.c:1745`)
-- H-012 WARN OPEN [core]: netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush (`src/netchan.c:1535;src/netchan.c:630`)
+- H-012 WARN FIXED [core]: netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush (`src/netchan.c:1619;src/netchan.c:630`)
 - H-013 NOTE OPEN [core]: The first packet adopts peer_addr with no return-routability check (it relies on the caller's cookie), and a PATH_CHALLENGE reply is sent to peer_addr rather than the challenging address, contradicting the comment at the call (`src/netchan.c:1697;src/netchan.c:976`)
 - H-014 NOTE OPEN [core]: When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable (`src/netchan.c:169;src/netchan.c:201`)
-- H-015 NOTE OPEN [core]: CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role (`src/netchan.c:1016;src/netchan.c:1085`)
+- H-015 NOTE FIXED [core]: CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role (`src/netchan.c:1047`)
 - H-016 NOTE OPEN [core]: STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE (`src/netchan.c:2016;src/netchan.c:1235`)
 - H-017 BLOCK FIXED [transport]: A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer (`transport/nc_ws.c:303`)
 - H-018 HOLD OPEN [crypto]: A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it (`crypto/nc_crypto.c:169;crypto/nc_crypto.c:343`)
@@ -136,20 +123,20 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 ```harden
 id	sev	state	area	claim	where	falsifier	back	fwd
 H-001	BLOCK	FIXED	core	Fragment reassembly bounded each fragment's start offset against max_msg but not its own length, so a crafted fragment 0 of up to max_msg bytes passed and compaction memmoved the next fragment past the pool buffer (attacker bytes out of bounds)	src/netchan.c:1094;src/netchan.c:1162	HARDEN/harness/h_core_frag.c: ./h_core_frag prints survived (ASan heap-buffer-overflow in memmove before the fix); a fragment with data_len > max_frag_payload is rejected	HARDEN/core.md#H-001	commit:9cf9e46
-H-002	BLOCK	OPEN	core	A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit	src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707	Feed 64 in-order 1-byte reliable messages without reading them; the next ACK must carry 62, not 63 (passing means delivery was not falsely acknowledged)	HARDEN/core.md#H-002	-
+H-002	BLOCK	FIXED	core	A reliable in-order DATA advances recv_seq and ACKs even when chan_recv_enqueue fails (ring full, pool empty, oversize), so the sender sees the seq acknowledged and the message is lost with no retransmit	src/netchan.c:1132;src/netchan.c:1209;src/netchan.c:707	Feed 64 in-order 1-byte reliable messages without reading them; the next ACK must carry 62, not 63 (passing means delivery was not falsely acknowledged)	HARDEN/core.md#H-002	commit:edead2b
 H-003	BLOCK	FIXED	core	nc_compute_layout multiplied the pool dimensions with no overflow check, so an overflowing sizing wrapped to a small total and netchan_open_sized returned a non-NULL undersized connection, against the header's "NULL on a bad sizing"	src/netchan.c:404;src/netchan.c:1465	HARDEN/harness/h_size.c: netchan_footprint(pool_bufs=2, max_msg=2^63) returns 0 and open returns NULL, and the default sizing is still accepted	HARDEN/core.md#H-003	commit:9cf9e46
 H-004	HOLD	OPEN	core	All frame authority rests on the plaintext 32-bit conn_id, so an on-path attacker who has seen one datagram can send DATA from its own address, pass the migration nonce round trip, and move the session to itself; the mitigation is the nc_crypto decorator sealing every datagram	src/netchan.c:1683;src/netchan.c:995	With the session sealed by nc_crypto, an attacker that lacks the key cannot make the core adopt its address as peer_addr; a reader must decide whether unencrypted use is in the threat model	HARDEN/core.md#H-004	-
 H-005	WARN	OPEN	core	Partial fragment reassemblies never expire: 4 incomplete messages per channel pin the frag slots and their pool buffers forever, so ordinary unreliable loss eventually blocks all later fragmented messages on that channel	src/netchan.c:768;src/netchan.c:1091	After 4 partial reassemblies, advance now_ms by 60000, service, then deliver a new complete fragmented message; its delivery proves an expiry exists	HARDEN/core.md#H-005	-
 H-006	WARN	OPEN	core	Out-of-order reliable frames (seq in recv+1..+63) each take a pool buffer with no reaper, so 63 forged frames pin the pool and local writes then return NOMEM; the first copy of a seq wins, so forged content displaces the genuine frame	src/netchan.c:1137;src/netchan.c:2139	Feed 63 out-of-order reliable frames, then attempt 32 local writes; at least 32 succeed only if the reorder buffer does not monopolise the pool	HARDEN/core.md#H-006	-
-H-007	WARN	OPEN	core	ACK retires reliable outgoing entries that were never transmitted (no frag_sent check), counting them acked and freeing their buffers, so a forged early ACK drops a message the sender still owed	src/netchan.c:1228	Write seq 0 but do not send it, feed ACK(0): msgs_acked must stay 0 (it becomes 1 today)	HARDEN/core.md#H-007	-
+H-007	WARN	FIXED	core	ACK retires reliable outgoing entries that were never transmitted (no frag_sent check), counting them acked and freeing their buffers, so a forged early ACK drops a message the sender still owed	src/netchan.c:1280	Write seq 0 but do not send it, feed ACK(0): msgs_acked must stay 0 (it becomes 1 today)	HARDEN/core.md#H-007	commit:1a81466
 H-008	WARN	OPEN	core	At recv_seq wrap to 0 the ACK carries 0 meaning seq 0 received, so a duplicate of 65535 makes the sender retire an unreceived seq 0	src/netchan.c:1210;src/netchan.c:1233	After 65536 deliveries feed a duplicate of seq 65535 and read the ACK: it must report 65535, not 0	HARDEN/core.md#H-008	-
-H-009	WARN	OPEN	core	Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED	src/netchan.c:880;src/netchan.c:855;src/netchan.c:1005	Feed REDIRECT to a connected server object: it must return a protocol error and queue no event (today it returns 12 and queues EV_REDIRECT)	HARDEN/core.md#H-009	-
+H-009	WARN	FIXED	core	Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED	src/netchan.c:884;src/netchan.c:904;src/netchan.c:1038	Feed REDIRECT to a connected server object: it consumes the frame and queues no event; feed ACCEPT to a NEW or CLOSED client: state is unchanged and no event queued; feed CHANNEL_OPEN in NEW: no channel is opened	HARDEN/core.md#H-009	commit:1a81466
 H-010	WARN	OPEN	core	The event ring holds 15 usable entries and silently drops the overflow, so one datagram carrying 20 zero-length in-order DATA frames then a DISCONNECT loses the DISCONNECTED event the app needs to reap	src/netchan.c:461;src/netchan.c:938	Feed that datagram and poll every event: DISCONNECTED must appear	HARDEN/core.md#H-010	-
 H-011	WARN	OPEN	core	A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector)	src/netchan.c:1376;src/netchan.c:1745	Trigger candidate C1, read its nonce, trigger C2, then echo C1's nonce from C1: C1 must be adopted (today it is not)	HARDEN/core.md#H-011	-
-H-012	WARN	OPEN	core	netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush	src/netchan.c:1535;src/netchan.c:630	netchan_config(mtu=10) then feed a fragment: the config is refused, or no write lands outside the buffer under ASan	HARDEN/core.md#H-012	-
+H-012	WARN	FIXED	core	netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush	src/netchan.c:1619;src/netchan.c:630	netchan_config(mtu=10) then feed a fragment: the config is refused, or no write lands outside the buffer under ASan	HARDEN/core.md#H-012	commit:1a81466
 H-013	NOTE	OPEN	core	The first packet adopts peer_addr with no return-routability check (it relies on the caller's cookie), and a PATH_CHALLENGE reply is sent to peer_addr rather than the challenging address, contradicting the comment at the call	src/netchan.c:1697;src/netchan.c:976	A challenge arriving from B while the peer is A must be answered to B for the stated comment to hold	HARDEN/core.md#H-013	-
 H-014	NOTE	OPEN	core	When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable	src/netchan.c:169;src/netchan.c:201	Reasoned only, environment-dependent: on a build with no OS RNG the ids drawn across many opens show well under 32 bits of entropy	HARDEN/core.md#H-014	-
-H-015	NOTE	OPEN	core	CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role	src/netchan.c:1016;src/netchan.c:1085	Feed CHANNEL_OPEN with dir=7 then attempt netchan_chan_write: it must be refused	HARDEN/core.md#H-015	-
+H-015	NOTE	FIXED	core	CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role	src/netchan.c:1047	Feed CHANNEL_OPEN with dir=7: no channel is opened (c->channels[id] stays NULL)	HARDEN/core.md#H-015	commit:1a81466
 H-016	NOTE	OPEN	core	STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE	src/netchan.c:2016;src/netchan.c:1235	Open a stream channel, write and send, drop the ACK, pass the timeout: retransmissions must be greater than 0	HARDEN/core.md#H-016	-
 H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer	transport/nc_ws.c:303	HARDEN/harness/h_ws_len.c: a frame with a 2^64-near length returns -1 (survived); before the fix it returned 9 with payload_len SIZE_MAX	HARDEN/crypto-transport.md#H-001	commit:9cf9e46
 H-018	HOLD	OPEN	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:169;crypto/nc_crypto.c:343	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0	HARDEN/crypto-transport.md#H-002	-

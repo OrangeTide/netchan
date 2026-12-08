@@ -327,3 +327,33 @@ Each sentence below is a claim a later round can challenge with a falsifier.
 - Harness-reproducible through the API without wire bytes: H-003 (`netchan_footprint` only; do not call `netchan_open_sized` with overflowing sizes), H-007 (write then ACK), H-012 (config then fragment under ASan), H-015 (open then write), H-016 (write, send, time advance).
 - Reasoned only: H-004 (needs the owner's threat-model decision), H-013, H-014 (environment-dependent).
 - None of the findings was executed. Every JUDGED item is reasoned from the lines unless the list above says a harness can reproduce it.
+
+## Round 2 phase 3 (at 1a81466)
+
+The one BLOCK and four of the robustness WARN/NOTE rows are now fixed with
+committed harnesses, so the "reasoned only" status above is superseded for them.
+
+- H-002 (FIXED, edead2b): the reliable receive path no longer advances
+  `recv_seq` or sets the ACK when `chan_recv_enqueue` fails. Silence is the
+  backpressure signal; the sender's retransmit resends until the reader drains.
+  See HARDEN/DESIGN-reliable-backpressure.md. Harness: h_core_backpressure.c,
+  which feeds 64 messages to an undrained ring and checks the ACK reports 62.
+- H-007 (FIXED, 1a81466): `process_ack` skips an outgoing entry whose
+  `attempts == 0`, so a forged early ACK cannot retire a message the sender has
+  not transmitted. Harness: h_core_gating.c, check_h007.
+- H-009 (FIXED, 1a81466): an ACCEPT drives only a CONNECTING or REDIRECTING
+  client; a REDIRECT fed to a server object (or a client not CONNECTED) is
+  consumed with no event; a CHANNEL_OPEN is ignored unless CONNECTED. The fix
+  consumes and ignores an out-of-state frame rather than returning a protocol
+  error, which matches how the handlers already treat unsolicited frames. The
+  falsifier was amended accordingly (no event, no channel, state unchanged).
+  Harness: h_core_gating.c, check_h009_*.
+- H-012 (FIXED, 1a81466): `netchan_config` clamps `mtu` to `NC_MIN_MTU` (48),
+  above the 15-byte wrap threshold and the 7-byte control-flush underflow.
+  Harness: h_core_gating.c, check_h012.
+- H-015 (FIXED, 1a81466): `process_channel_open` rejects a type or direction
+  outside the valid range before assigning a role, so no channel is opened for
+  a stray value. Harness: h_core_gating.c, check_h015.
+
+Still open and reasoned-only in this surface: H-005, H-006, H-008, H-010,
+H-011, H-013, H-014, H-016.
