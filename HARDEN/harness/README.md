@@ -188,3 +188,19 @@ nc_crypto_destroy wipes tx_key, rx_key, and static_sk (H-024); a zero ephemeral
 public is refused by nc_crypto_handshake_packet (H-027). Open: the H-018 check
 let the low-order static derive a session; the others lacked the accessor,
 destructor, or guard entirely. Fixed: `survived`.
+
+## h_crypto_retry.c  (crypto H-019, spoofed HELLO must not wedge the responder)
+
+```
+cc -g -fsanitize=address,undefined -I crypto -I third_party \
+    HARDEN/harness/h_crypto_retry.c crypto/nc_crypto.c \
+    third_party/monocypher.c -o h_crypto_retry
+./h_crypto_retry
+```
+
+A responder pins a client key. An attacker HELLO with a wrong static arrives
+first and is rejected, then the genuine HELLO with the pinned key arrives. Open:
+the first rejection latched the session dead and the open() gate refused the
+genuine HELLO, so the responder never became ready. Fixed: the rejection is
+informational and the genuine HELLO establishes the session, `survived`.
+Verified discriminating against the restored failed-gate.

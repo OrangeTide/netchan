@@ -370,12 +370,28 @@ replay_check_and_update(struct nc_crypto *c, uint64_t counter)
     return NC_CRYPTO_OK;
 }
 
-/* A HELLO arrived. Decide whether to trust who sent it, then derive. */
+/*
+ * A HELLO arrived and no session is established yet. Decide whether to trust who
+ * sent it, then derive.
+ *
+ * A HELLO that is not acceptable records the rejection in c->failed but does not
+ * wedge the session: have_key stays clear, so a later acceptable HELLO can still
+ * establish it. This is what keeps one spoofed or wrong-keyed HELLO from
+ * permanently denying a responder (and, symmetrically, an initiator fed a
+ * spoofed responder HELLO). c->failed is informational, cleared on each fresh
+ * HELLO; it is not fatal. Once a HELLO does derive keys, nc_crypto_open's
+ * have_key gate ignores every later HELLO, so there is still no mid-session
+ * re-key. The residual is the first-HELLO bind in accept-any mode: with no
+ * verify hook the first HELLO, possibly spoofed, becomes the session. Only an
+ * admission cookie that proves return-routability before the HELLO is processed
+ * closes that, which is the nc_server pattern. See H-019.
+ */
 static void
 consume_hello(struct nc_crypto *c, const uint8_t *body)
 {
     const uint8_t *peer_static = body + 32;
 
+    c->failed = 0;                         /* fresh HELLO, fresh verdict */
     c->peer_has_static = !is_zero32(peer_static);
     if (c->peer_has_static)
         memcpy(c->peer_static_pk, peer_static, 32);
@@ -398,17 +414,19 @@ long
 nc_crypto_open(struct nc_crypto *c, const uint8_t *pkt, size_t len,
                uint8_t *out, size_t cap)
 {
-    if (len < 1 || c->failed)
+    if (len < 1)
         return NC_CRYPTO_ERR;
 
     if (pkt[0] == NC_CRYPTO_HELLO) {
         if (len != NC_CRYPTO_HELLO_LEN)
             return NC_CRYPTO_ERR;
-        /* Only the first HELLO establishes keys. A later HELLO is ignored
-         * on purpose: there is no mid-session re-key, so an attacker cannot
-         * replay or inject one to reset the session to a chosen key, nor
-         * re-run verification with a different identity. A new session must
-         * use a fresh nc_crypto (see nc_crypto_init). */
+        /* Only the first HELLO that establishes keys binds the session. A later
+         * HELLO is ignored once have_key is set, so there is no mid-session
+         * re-key: an attacker cannot replay or inject one to reset the session
+         * to a chosen key or re-run verification with a different identity.
+         * Before keys exist, a rejected HELLO does not block the next one (a
+         * single spoofed HELLO must not wedge the session, see consume_hello);
+         * a new session still uses a fresh nc_crypto (see nc_crypto_init). */
         if (!c->have_key)
             consume_hello(c, pkt + 1);
         return 0;                          /* nothing to deliver */

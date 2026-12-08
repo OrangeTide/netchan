@@ -63,6 +63,15 @@
  * never be reused for two sessions, since a repeated key with a reset
  * counter would reuse the keystream.
  *
+ * Before keys are established, a HELLO that fails verification does not kill
+ * the session; a later acceptable HELLO can still establish it, so a single
+ * spoofed HELLO cannot permanently wedge a responder. What this cannot defend
+ * on its own is the first bind in accept-any mode (no verify hook): the first
+ * HELLO, possibly spoofed, becomes the session. A responder facing untrusted
+ * peers should front HELLO acceptance with a return-routability check that runs
+ * before the HELLO is processed, which is what the nc_server admission cookie
+ * provides.
+ *
  * Wire framing (first byte is a type tag):
  *   HELLO: [0x01][ephemeral pk : 32][static pk : 32]        (65 bytes)
  *   DATA : [0x02][counter : 8 BE][mac : 16][ciphertext ...] (+25 bytes)
@@ -93,7 +102,9 @@ struct nc_crypto {
     int      have_key;                /* session keys derived yet? */
     int      peer_confirmed;          /* a DATA packet from the peer has opened,
                                        * proving it holds the keys (H-020) */
-    int      failed;                  /* peer verification refused the session */
+    int      failed;                  /* the most recent HELLO was rejected;
+                                       * informational, cleared on the next
+                                       * HELLO, never fatal (H-019) */
     uint8_t  eph_sk[32];              /* our ephemeral secret */
     uint8_t  eph_pk[32];              /* our ephemeral public */
     int      have_static;             /* we hold a long-term identity key */
@@ -158,8 +169,13 @@ bool nc_crypto_ready(const struct nc_crypto *c);
  * is cryptographically confirmed should gate on this, not on nc_crypto_ready. */
 bool nc_crypto_peer_confirmed(const struct nc_crypto *c);
 
-/** True if verify_peer refused this peer, or a required identity key was
- * missing. The session is dead and will never become ready. */
+/** True if the most recently processed HELLO was rejected: verify_peer said no,
+ * or a required identity key was missing. This is informational, not fatal: the
+ * session is not killed, so a later acceptable HELLO can still establish it, and
+ * a single spoofed or wrong-keyed HELLO cannot wedge a responder. The flag is
+ * cleared when the next HELLO is processed. A caller that wants to give up early
+ * on a rejection may act on it, but is not required to; otherwise it waits for a
+ * good HELLO until its own connect timeout. */
 bool nc_crypto_failed(const struct nc_crypto *c);
 
 /** Wipe all key material in the struct. Call when the session ends, before the
