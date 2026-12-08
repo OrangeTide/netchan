@@ -306,6 +306,16 @@ struct netchan_conn {
     uint8_t  path_attempts;
     uint32_t path_sent_ms;
 
+    /* server side: the handoff target of an in-flight redirect, kept so the
+     * service routine can rebuild the frame on each retransmit. The retransmit
+     * timer and cap reuse connect_sent_ms and connect_attempts, which a
+     * REDIRECTING connection is no longer using for the connect handshake. */
+    struct nc_addr redirect_to;
+    uint32_t redirect_new_id;
+    /* client side: one redirect is acted on once, so a retransmitted frame does
+     * not raise the event again. */
+    uint8_t  redirect_seen;
+
     uint32_t rtt_ms;
     uint32_t rtt_min_ms;
     uint32_t pkts_sent;
@@ -436,6 +446,20 @@ ctrl_connect_accept(struct netchan_conn *c)
     wr32(p + 1, c->local_id);
     p[5] = NC_VERSION;
     wr32(p + 6, c->cfg.idle_timeout_ms);
+}
+
+/* The wire frame is [0x03][new_id: u32][packed nc_addr], and the packed address
+ * is exactly [type][ip][port(BE)], the same bytes process_connect_redirect
+ * reads back, so the body after new_id is a straight copy of to->a. */
+static void
+ctrl_connect_redirect(struct netchan_conn *c, uint32_t new_id,
+                      const struct nc_addr *to)
+{
+    uint8_t *p = ctrl_reserve(c, (size_t)(5 + to->len));
+    if (!p) return;
+    p[0] = NC_FRAME_CONNECT_REDIRECT;
+    wr32(p + 1, new_id);
+    memcpy(p + 5, to->a, to->len);
 }
 
 static void
@@ -755,7 +779,10 @@ process_connect_redirect(struct netchan_conn *c, const uint8_t *p, size_t len)
         a.a[0] = 4;
         memcpy(a.a + 1, p + 6, 4);   /* IPv4 address */
         memcpy(a.a + 5, p + 10, 2);  /* port, big-endian */
-        ev_push_redirect(c, &a, new_id);
+        if (!c->redirect_seen) {
+            ev_push_redirect(c, &a, new_id);
+            c->redirect_seen = 1;
+        }
         return 12;
     } else if (addr_type == 6) {
         if (len < 24) return NETCHAN_ERR_PROTO;
@@ -763,7 +790,10 @@ process_connect_redirect(struct netchan_conn *c, const uint8_t *p, size_t len)
         a.a[0] = 6;
         memcpy(a.a + 1, p + 6, 16);  /* IPv6 address */
         memcpy(a.a + 17, p + 22, 2); /* port, big-endian */
-        ev_push_redirect(c, &a, new_id);
+        if (!c->redirect_seen) {
+            ev_push_redirect(c, &a, new_id);
+            c->redirect_seen = 1;
+        }
         return 24;
     }
     return NETCHAN_ERR_PROTO;
@@ -1333,6 +1363,23 @@ netchan_accept(struct netchan_conn *c)
     return NETCHAN_OK;
 }
 
+int
+netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
+                 uint32_t new_conn_id)
+{
+    if (!c->server) return NETCHAN_ERR;
+    if (c->state != NETCHAN_STATE_CONNECTED) return NETCHAN_ERR;
+    if (!to || (to->len != 7 && to->len != 19)) return NETCHAN_ERR;
+    c->redirect_to = *to;
+    c->redirect_new_id = new_conn_id;
+    ctrl_connect_redirect(c, new_conn_id, to);
+    c->state = NETCHAN_STATE_REDIRECTING;
+    /* Reuse the connect retransmit timer and cap; see the field comments. */
+    c->connect_sent_ms = c->now_ms;
+    c->connect_attempts = 1;
+    return NETCHAN_OK;
+}
+
 /****************************************************************
  * Public API -- Packet I/O
  ****************************************************************/
@@ -1616,6 +1663,34 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
                 return NETCHAN_ERR;
             }
             ctrl_connect_init(c);
+            c->connect_sent_ms = now_ms;
+            c->connect_attempts++;
+        }
+        remain = NC_CONNECT_RETRY_MS - elapsed;
+        if (remain < 0) remain = 0;
+        if (next_ms < 0 || remain < next_ms) next_ms = remain;
+    }
+
+    /* redirect retransmit: resend the handoff frame on the connect cadence
+     * until the client leaves or the attempt cap is reached, then CLOSED. The
+     * close raises NETCHAN_EV_DISCONNECTED so the caller reaps the slot the way
+     * it does for every other close it did not itself initiate; a quiet
+     * transition would leak the slot. */
+    if (c->state == NETCHAN_STATE_REDIRECTING) {
+        uint32_t elapsed;
+        int remain;
+
+        if (c->connect_sent_ms == 0)
+            c->connect_sent_ms = now_ms;
+        elapsed = nc_ms_since(now_ms, c->connect_sent_ms);
+
+        if (elapsed >= NC_CONNECT_RETRY_MS) {
+            if (c->connect_attempts >= NC_CONNECT_RETRIES) {
+                c->state = NETCHAN_STATE_CLOSED;
+                ev_push(c, NETCHAN_EV_DISCONNECTED, NULL);
+                return NETCHAN_ERR;
+            }
+            ctrl_connect_redirect(c, c->redirect_new_id, &c->redirect_to);
             c->connect_sent_ms = now_ms;
             c->connect_attempts++;
         }

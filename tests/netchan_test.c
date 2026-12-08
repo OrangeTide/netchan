@@ -107,6 +107,242 @@ grab(struct netchan_conn *from, uint8_t *buf, size_t buflen)
  * Tests
  ****************************************************************/
 
+/* Bring a client and a server to CONNECTED and drain both CONNECTED events, so
+ * a test can start from an established session. */
+static void
+establish(struct netchan_conn *client, struct netchan_conn *server,
+          const struct nc_addr *caddr, const struct nc_addr *saddr)
+{
+    struct netchan_event ev;
+
+    netchan_connect(client, saddr);
+    pump(client, server, caddr);
+    netchan_accept(server);
+    while (netchan_poll(server, &ev)) { /* drain CONNECTED */ }
+    pump(server, client, saddr);
+    while (netchan_poll(client, &ev)) { /* drain CONNECTED */ }
+}
+
+/* An IPv6 nc_addr (len 19), to exercise the redirect's 24-byte frame form. */
+static struct nc_addr
+make_addr6(uint16_t port)
+{
+    struct nc_addr a;
+    int i;
+
+    memset(&a, 0, sizeof(a));
+    a.len = 19;
+    a.a[0] = 6;
+    for (i = 0; i < 16; i++)
+        a.a[1 + i] = (uint8_t)(i + 1);   /* an arbitrary stable address */
+    a.a[17] = (port >> 8) & 0xff;
+    a.a[18] = port & 0xff;
+    return a;
+}
+
+static void
+test_redirect_handoff(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr(0x0a000005, 30000);
+    struct netchan_event ev;
+    int got = 0;
+
+    TEST(redirect_handoff);
+    CHECK(client && server, "alloc failed");
+    establish(client, server, &caddr, &saddr);
+
+    CHECK(netchan_redirect(server, &target, 0xabcd1234) == 0, "redirect refused");
+    CHECK(netchan_state(server) == NETCHAN_STATE_REDIRECTING, "server not redirecting");
+
+    pump(server, client, &saddr);
+    while (netchan_poll(client, &ev)) {
+        if (ev.type == NETCHAN_EV_REDIRECT) {
+            got = 1;
+            CHECK(addr_eq(&ev.redirect_addr, &target), "wrong redirect address");
+            CHECK(ev.redirect_conn_id == 0xabcd1234, "wrong redirect id hint");
+        }
+    }
+    CHECK(got, "client never got the redirect");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+static void
+test_redirect_handoff_v6(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr6(40000);
+    struct netchan_event ev;
+    int got = 0;
+
+    TEST(redirect_handoff_v6);
+    CHECK(client && server, "alloc failed");
+    establish(client, server, &caddr, &saddr);
+
+    CHECK(netchan_redirect(server, &target, 7) == 0, "redirect refused");
+    pump(server, client, &saddr);
+    while (netchan_poll(client, &ev))
+        if (ev.type == NETCHAN_EV_REDIRECT) {
+            got = 1;
+            CHECK(addr_eq(&ev.redirect_addr, &target), "wrong v6 redirect address");
+        }
+    CHECK(got, "client never got the v6 redirect");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+/* A dropped first redirect must be recovered by the retransmit in service. */
+static void
+test_redirect_dropped_retransmits(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr(0x0a000006, 30000);
+    struct netchan_event ev;
+    uint8_t buf[64];
+    int got = 0;
+
+    TEST(redirect_dropped_retransmits);
+    CHECK(client && server, "alloc failed");
+    /* A realistic nonzero clock: a zero timestamp is treated as "unset" and
+     * rebased on the first service, the same rule the connect handshake uses. */
+    g_now = 100000;
+    establish(client, server, &caddr, &saddr);
+
+    CHECK(netchan_redirect(server, &target, 1) == 0, "redirect refused");
+    /* Drop the first redirect datagram instead of delivering it. */
+    CHECK(grab(server, buf, sizeof(buf)) > 0, "no redirect to drop");
+
+    /* Advance past the retransmit interval and service; the resend goes out. */
+    g_now += 600;
+    netchan_service(server, g_now);
+    pump(server, client, &saddr);
+    while (netchan_poll(client, &ev))
+        if (ev.type == NETCHAN_EV_REDIRECT) got = 1;
+    CHECK(got, "retransmit did not recover the dropped redirect");
+
+    g_now = 0;
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+/* When the retransmit window ends the origin reaches CLOSED and raises a
+ * DISCONNECTED the server reaps on; it must not close quietly. */
+static void
+test_redirect_reap(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr(0x0a000007, 30000);
+    struct netchan_event ev;
+    int disconnected = 0;
+    int i;
+
+    TEST(redirect_reap);
+    CHECK(client && server, "alloc failed");
+    establish(client, server, &caddr, &saddr);
+    CHECK(netchan_redirect(server, &target, 1) == 0, "redirect refused");
+
+    /* Never deliver to the client, so the origin runs out its attempts. Step
+     * the clock past the interval each round until it closes. */
+    for (i = 0; i < 20 && netchan_state(server) != NETCHAN_STATE_CLOSED; i++) {
+        g_now += 600;
+        netchan_service(server, g_now);
+        while (netchan_poll(server, &ev))
+            if (ev.type == NETCHAN_EV_DISCONNECTED) disconnected = 1;
+    }
+    CHECK(netchan_state(server) == NETCHAN_STATE_CLOSED, "origin never closed");
+    CHECK(disconnected, "origin closed without a DISCONNECTED event to reap on");
+
+    g_now = 0;
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+/* A retransmitted redirect reaching the client raises the event only once. */
+static void
+test_redirect_duplicate_once(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr(0x0a000008, 30000);
+    struct netchan_event ev;
+    uint8_t buf[64];
+    size_t n;
+    int redirects = 0;
+
+    TEST(redirect_duplicate_once);
+    CHECK(client && server, "alloc failed");
+    establish(client, server, &caddr, &saddr);
+    CHECK(netchan_redirect(server, &target, 1) == 0, "redirect refused");
+
+    /* Grab the one redirect datagram and feed it to the client twice. */
+    n = grab(server, buf, sizeof(buf));
+    CHECK(n > 0, "no redirect frame");
+    netchan_feed(client, buf, n, &saddr, g_now);
+    netchan_feed(client, buf, n, &saddr, g_now);
+    while (netchan_poll(client, &ev))
+        if (ev.type == NETCHAN_EV_REDIRECT) redirects++;
+    CHECK(redirects == 1, "duplicate redirect raised the event more than once");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+static void
+test_redirect_preconditions(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct nc_addr target = make_addr(0x0a000009, 30000);
+    struct nc_addr bad;
+
+    TEST(redirect_preconditions);
+    CHECK(client && server, "alloc failed");
+
+    /* Client-side connection: refused. */
+    CHECK(netchan_redirect(client, &target, 1) == NETCHAN_ERR,
+          "redirect allowed on a client connection");
+    /* Server not yet connected: refused. */
+    CHECK(netchan_redirect(server, &target, 1) == NETCHAN_ERR,
+          "redirect allowed on a non-connected server");
+
+    establish(client, server, &caddr, &saddr);
+    /* A malformed target address: refused. */
+    memset(&bad, 0, sizeof(bad));
+    bad.len = 3;
+    CHECK(netchan_redirect(server, &bad, 1) == NETCHAN_ERR,
+          "redirect allowed a malformed target address");
+    CHECK(netchan_state(server) == NETCHAN_STATE_CONNECTED,
+          "a refused redirect changed the server state");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
 static void
 test_handshake(void)
 {
@@ -1346,6 +1582,12 @@ main(void)
     test_stats();
     test_accessors();
     test_content_type_truncation();
+    test_redirect_handoff();
+    test_redirect_handoff_v6();
+    test_redirect_dropped_retransmits();
+    test_redirect_reap();
+    test_redirect_duplicate_once();
+    test_redirect_preconditions();
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return tests_passed == tests_run ? 0 : 1;

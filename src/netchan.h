@@ -52,6 +52,9 @@ enum {
     NETCHAN_STATE_CONNECTED,
     NETCHAN_STATE_CLOSING,
     NETCHAN_STATE_CLOSED,
+    /* A server-side connection that has issued a redirect and is retransmitting
+     * it until the client leaves or the attempt cap is reached, then CLOSED. */
+    NETCHAN_STATE_REDIRECTING,
 };
 
 enum {
@@ -148,6 +151,20 @@ uint32_t netchan_id(struct netchan_conn *c);
 
 int netchan_connect(struct netchan_conn *c, const struct nc_addr *addr);
 int netchan_accept(struct netchan_conn *c);
+
+/** Hand a connected server-side session off to another address, the move a
+ * sharded server makes when a client crosses a boundary. Queues a
+ * CONNECT_REDIRECT carrying `to` and `new_conn_id`, then enters REDIRECTING and
+ * retransmits it on the connect cadence until the client leaves or the attempt
+ * cap is reached, at which point the connection reaches CLOSED and raises
+ * NETCHAN_EV_DISCONNECTED so the caller reaps it the usual way.
+ *
+ * `new_conn_id` is an application hint carried to the client unchanged; the core
+ * does not consume it, since a reconnect mints its own id. `to` must be a packed
+ * IPv4 (len 7) or IPv6 (len 19) address. Refused unless the connection is a
+ * server-side connection in the CONNECTED state. */
+int netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
+                     uint32_t new_conn_id);
 
 /****************************************************************
  * Packet I/O -- application owns the UDP socket
