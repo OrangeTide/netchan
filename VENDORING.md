@@ -139,6 +139,10 @@ up as a handshake that never completes rather than as a subtle failure later.
 Two things here were written elsewhere. Both are vendored rather than
 depended on, for the same reason netchan expects to be vendored itself.
 
+Their sha256 digests are recorded in `third_party/SHA256SUMS`. CI runs
+`make check-vendored` (`sha256sum -c`) on every push, so an unintended edit to
+a vendored file is caught. After a deliberate upgrade, regenerate the file.
+
 ### Monocypher (`third_party/`)
 
 - **Files:** `monocypher.c`, `monocypher.h`

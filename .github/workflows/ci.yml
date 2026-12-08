@@ -41,6 +41,11 @@ jobs:
       - name: Lint
         run: make lint
 
+      # Catch any drift in the vendored third-party sources against their
+      # recorded digests.
+      - name: Check vendored digests
+        run: make check-vendored
+
   build:
     name: ${{ matrix.os }} / ${{ matrix.cc }}
     runs-on: ${{ matrix.os }}

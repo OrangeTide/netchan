@@ -72,3 +72,10 @@ lint :
 .PHONY : analyze
 analyze :
 	@sh $(NETCHAN_TOP)tools/analyze.sh
+
+# The vendored third-party sources carry a recorded digest, so a local edit to
+# them is caught rather than going unnoticed. Paths in the sums file are
+# repository-relative, so run the check from the top. See VENDORING.md.
+.PHONY : check-vendored
+check-vendored :
+	@cd $(NETCHAN_TOP). && sha256sum -c third_party/SHA256SUMS
