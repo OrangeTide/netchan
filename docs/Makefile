@@ -63,6 +63,15 @@ endif
 VERSION := $(BASE_VERSION)$(GIT_SUFFIX)
 SITE_VERSION := $(VERSION)
 
+# A stamp holding the current VERSION string. The generated pages embed the
+# version, but their source headers do not change when a commit or a tag moves
+# the git-describe suffix, so without this they would keep a stale version.
+# FORCE reruns the stamp recipe every build; the cmp guard rewrites the file
+# only when the version actually changed, so its mtime moves exactly then, and
+# the pages that depend on it regenerate exactly then. Build output, ignored.
+BUILD         := .build
+VERSION_STAMP := $(BUILD)/version
+
 SOURCES := $(shell find $(CONTENT) -name '*.md' 2>/dev/null) $(API_MD) $(BIND_API_MD)
 ASSETS  := $(shell find $(TEMPLATES) $(STATIC) -type f 2>/dev/null)
 
@@ -85,7 +94,7 @@ DIAGRAMS := $(addsuffix .svg,$(basename $(DIAGRAM_SRC)))
 # older systems. The lost speedup is small next to a wrong site.
 .NOTPARALLEL:
 
-.PHONY: all site api serve watch check drafts serve-drafts diagrams clean-diagrams feed clean help
+.PHONY: all site api serve watch check drafts serve-drafts diagrams clean-diagrams feed clean help FORCE
 
 all: site
 
@@ -94,7 +103,7 @@ site: $(OUT)/index.html
 # Regenerated whenever the header changes. gen-api.sh emits HTML, which the
 # page builder passes through: lowdown runs with --html-no-skiphtml so a
 # generated fragment survives into the page.
-$(API_MD): $(HEADER) gen-api.sh gen-api.awk
+$(API_MD): $(HEADER) gen-api.sh gen-api.awk $(VERSION_STAMP)
 	@mkdir -p $(dir $@)
 	@{ \
 	  echo '---'; \
@@ -117,7 +126,7 @@ api: $(API_MD) $(BIND_API_MD)
 # The bindings reference, generated from the shim header with the ncb_ prefix.
 # The Lua module and the Pascal unit both sit on this shim, so one generated
 # reference serves both; the guide page says how each language names them.
-$(BIND_API_MD): $(BIND_HEADER) gen-api.sh gen-api.awk
+$(BIND_API_MD): $(BIND_HEADER) gen-api.sh gen-api.awk $(VERSION_STAMP)
 	@mkdir -p $(dir $@)
 	@{ \
 	  echo '---'; \
@@ -135,6 +144,15 @@ $(BIND_API_MD): $(BIND_HEADER) gen-api.sh gen-api.awk
 	  sh gen-api.sh $(BIND_HEADER) ncb; \
 	} > $@
 	@echo "==> $@ (netchan $(VERSION))"
+
+# Rewrites the stamp only when the version string changed, so its mtime is the
+# trigger for the pages above. FORCE makes the recipe run every build, which is
+# what lets it notice a version that moved with no file change behind it.
+$(VERSION_STAMP): FORCE
+	@mkdir -p $(BUILD)
+	@echo '$(VERSION)' | cmp -s - $@ 2>/dev/null || echo '$(VERSION)' > $@
+
+FORCE:
 
 diagrams: $(DIAGRAMS)
 
@@ -194,7 +212,7 @@ clean-diagrams:
 	rm -f $(DIAGRAMS)
 
 clean:
-	rm -rf $(OUT) $(DRAFT_OUT)
+	rm -rf $(OUT) $(DRAFT_OUT) $(BUILD)
 
 help:
 	@sed -n '4,12p' $(firstword $(MAKEFILE_LIST))
