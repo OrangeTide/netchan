@@ -139,3 +139,21 @@ responder reflect to a spoofed source. Feeds a PATH_CHALLENGE, then checks the
 next datagram is addressed to peer_addr and carries the echoed nonce. A change
 to reply-to-source would address it elsewhere and trip this; `survived` while
 the documented behavior holds.
+
+## h_core_rng.c  (core H-014, last-resort id/nonce fallback)
+
+```
+cc -g -fsanitize=address,undefined -DNETCHAN_NO_OS_RANDOM -iquote src -I src \
+    HARDEN/harness/h_core_rng.c -o h_core_rng
+./h_core_rng
+```
+
+Built with -DNETCHAN_NO_OS_RANDOM so nc_random_id cannot reach getrandom,
+/dev/urandom, or rand_s and must use its last-resort mixer. Draws 2000 ids and
+checks for any collision, and checks that the two halves of a path nonce differ.
+Open: the old mixer was a bare millisecond clock XOR a fixed stack address, so
+calls within the same millisecond repeated (`ID COLLISION`) and a nonce's two
+words were identical (`NONCE HALVED`). Fixed: a per-call counter and splitmix64
+finalizer stop the repetition, `survived`. This proves the fallback no longer
+repeats; it does not and cannot prove the output is cryptographic, which is why
+an unguessable id needs the nc_crypto decorator.

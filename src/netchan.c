@@ -19,6 +19,13 @@
 #  include <time.h>
 #endif
 
+/* getrandom(2) is reached through the raw syscall so no particular libc
+ * version or <sys/random.h> is required; it works where /dev is not mounted. */
+#if defined(__linux__) && !defined(NETCHAN_NO_OS_RANDOM)
+#  include <unistd.h>
+#  include <sys/syscall.h>
+#endif
+
 /****************************************************************
  * Internal constants
  ****************************************************************/
@@ -156,10 +163,19 @@ nc_ms_since(uint32_t now_ms, uint32_t stamp)
  * same moment. Nothing is authenticated by it.
  *
  * The core has no crypto dependency and adds no link-time one either, which
- * is why this asks the C runtime rather than reaching for BCryptGenRandom
- * the way crypto/nc_crypto.c and auth/keystore.c do. Those two derive key
- * material and are already linking a library for it; the core is meant to
- * build with nothing but a compiler. rand_s draws from the same OS pool.
+ * is why this asks the operating system directly rather than reaching for
+ * BCryptGenRandom the way crypto/nc_crypto.c and auth/keystore.c do. Those two
+ * derive key material and are already linking a library for it; the core is
+ * meant to build with nothing but a compiler. The OS sources, in order:
+ *   - Windows: rand_s, which draws from the OS pool.
+ *   - Linux: getrandom(2), which works even where /dev is not mounted, then
+ *     /dev/urandom as a second try for pre-3.17 kernels.
+ *   - other POSIX: /dev/urandom.
+ * The last-resort mixer below runs only when every OS source failed. It is a
+ * best-effort disambiguator, not a cryptographic generator: an id or nonce it
+ * produces is guessable by a determined attacker. A deployment that must stand
+ * up to that attacker should run the connection under the nc_crypto decorator,
+ * which both seals datagrams and carries its own OS-backed RNG.
  */
 static uint32_t
 nc_random_id(void)
@@ -171,28 +187,54 @@ nc_random_id(void)
 
     if (rand_s(&v) == 0)
         id = (uint32_t)v;
-#else
-    FILE *f = fopen("/dev/urandom", "r");
+#elif !defined(NETCHAN_NO_OS_RANDOM)
+#  if defined(__linux__) && defined(SYS_getrandom)
+    if (syscall(SYS_getrandom, &id, sizeof(id), 0) != (long)sizeof(id))
+        id = 0;
+#  endif
+    if (id == 0) {
+        FILE *f = fopen("/dev/urandom", "r");
 
-    if (f) {
-        if (fread(&id, sizeof(id), 1, f) != 1)
-            id = 0;
-        fclose(f);
+        if (f) {
+            if (fread(&id, sizeof(id), 1, f) != 1)
+                id = 0;
+            fclose(f);
+        }
     }
 #endif
 
     /*
-     * Last resort: a process with no /dev, or an entropy call that refused.
-     * The old fallback called rand() without ever seeding it, so every
-     * process produced the identical sequence of ids. Mix the clock with a
-     * stack address instead, which differs between processes on any system
-     * that lays memory out differently from one run to the next.
+     * Last resort: a process with no OS entropy at all (no /dev, getrandom
+     * refused, rand_s refused). The old fallback called rand() without ever
+     * seeding it, so every process produced the identical sequence of ids.
+     * Mix several per-process and per-call sources through a splitmix64
+     * finalizer instead: the monotonic clock in nanoseconds, a stack address
+     * and a code address (two ASLR sources), and a counter so two calls in the
+     * same nanosecond still differ. This does not manufacture entropy that the
+     * OS would not give; it only keeps the output from repeating and from being
+     * a bare clock reading.
      */
     if (id == 0) {
+        static uint32_t counter;
         uintptr_t here = (uintptr_t)&id;
+        uintptr_t code = (uintptr_t)(void *)&nc_random_id;
+        uint64_t x;
 
-        id = nc_now_ms() * 2654435761u;
-        id ^= (uint32_t)here ^ (uint32_t)(here >> 16);
+#ifdef _WIN32
+        x = (uint64_t)GetTickCount64();
+#else
+        struct timespec ts;
+
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        x = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+        x ^= (uint64_t)here;
+        x ^= (uint64_t)code << 1;
+        x += 0x9e3779b97f4a7c15ull * (uint64_t)(++counter);
+        x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ull;
+        x ^= x >> 27; x *= 0x94d049bb133111ebull;
+        x ^= x >> 31;
+        id = (uint32_t)(x ^ (x >> 32));
     }
     if (id == 0)
         id = 1;
