@@ -13,10 +13,10 @@ work, but they stand beside netchan rather than inside it, speaking their own
 currency of raw IPv4 and port while everything else in netchan trades in
 `nc_addr`.
 
-This page is the design for closing that gap. The goal is not a bigger pile of
-helpers. It is to make reaching a peer a part of what a netchan connection does,
-with one address type, one place that validates an address, and one lifecycle
-that STUN, room codes, redirect, and migration all flow through.
+Closing that gap is not a bigger pile of helpers. The goal is to make reaching
+a peer part of what a netchan connection does, with one address type, one place
+that validates an address, and one lifecycle that STUN, room codes, redirect,
+and migration all flow through.
 
 ## What the core already knows about addresses
 
@@ -77,7 +77,7 @@ address rather than sends to one.
 
 ## A validated address path
 
-Here is the piece that genuinely belongs in the core, and the reason reachability
+This is the piece that belongs in the core, and the reason reachability
 cannot simply be a well-behaved sibling.
 
 The core used to trust an address on sight. It rebound `peer_addr` to any source
