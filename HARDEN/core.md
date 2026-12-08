@@ -357,3 +357,25 @@ committed harnesses, so the "reasoned only" status above is superseded for them.
 
 Still open and reasoned-only in this surface: H-005, H-006, H-008, H-010,
 H-011, H-013, H-014, H-016.
+
+## Round 2 phase 3 continued (at e3c981f)
+
+Four more robustness rows are fixed with committed harnesses in
+h_core_resource.c.
+
+- H-005 (FIXED, e3c981f): netchan_service reaps a partial reassembly idle past
+  NC_FRAG_TIMEOUT_MS (10 s), freeing the frag slot and its pool buffer, so a
+  handful of stuck partials no longer blocks every later fragmented message.
+- H-006 (FIXED, e3c981f): out-of-order reliable frames buffer into the reorder
+  window only while more than half the pool is free (pool_may_speculate), so a
+  flood of forged out-of-order frames cannot drain the pool and starve the
+  local send path. The reserved half stays available to netchan_chan_write.
+- H-008 (FIXED, e3c981f): the ACK carries recv_seq - 1 with 16-bit wrap, gated
+  by a recv_started flag so it is never sent before the first in-order delivery
+  and reports 65535 (not 0) after the sequence wraps past 65535.
+- H-016 (FIXED, e3c981f): the retransmit loop and the in-flight byte accounting
+  treat stream like reliable (only unreliable is fire-and-forget), so a stream
+  entry whose ACK is lost is retransmitted and bytes_in_flight no longer
+  underflows.
+
+Still open and reasoned-only in this surface: H-010, H-011, H-013, H-014.
