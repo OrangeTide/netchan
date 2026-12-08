@@ -61,6 +61,13 @@ BEGIN {
     sub(/#.*/, "")
     gsub(/^[ \t]+|[ \t]+$/, "")
     if ($0 == "") next
+    # Put exactly one space on each side of "=" so a field written "id=1" or
+    # "id =1" splits into the same fields as "id = 1". The positional parse
+    # below reads the field number from $4 (and $5 for a case line), so the
+    # "=" has to stand as its own field. Enum lines already tolerate any
+    # spacing through their own split; this makes field lines match. The only
+    # "=" in the grammar is a field or enum assignment, so this is safe.
+    gsub(/[ \t]*=[ \t]*/, " = ")
 }
 
 # --- enum ---
