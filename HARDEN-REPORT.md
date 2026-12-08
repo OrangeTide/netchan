@@ -1,13 +1,13 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-052538
-ledger-hash: 5aa29
+stamp: 20261208-053816
+ledger-hash: 5aa10
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-052538.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-053816.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **0 open BLOCK**, **4 open HOLD**, 1 open opportunities, 28 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **4 open HOLD**, 1 open opportunities, 29 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
@@ -25,7 +25,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 
 ### Since the archived report
 
-- H-010 WARN FIXED (was WARN OPEN)
+- H-011 WARN FIXED (was WARN OPEN)
 
 ## Counts
 
@@ -33,7 +33,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 |---|---|---|---|---|---|
 | BLOCK | 0 | 4 | 0 | 0 | 4 |
 | HOLD | 4 | 2 | 0 | 0 | 6 |
-| WARN | 13 | 11 | 0 | 0 | 24 |
+| WARN | 12 | 12 | 0 | 0 | 24 |
 | NOTE | 13 | 10 | 4 | 0 | 27 |
 | OPP | 1 | 1 | 0 | 0 | 2 |
 | all | | | | | 63 |
@@ -50,7 +50,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-008 WARN FIXED [core]: At recv_seq wrap to 0 the ACK carries 0 meaning seq 0 received, so a duplicate of 65535 makes the sender retire an unreceived seq 0 (`src/netchan.c:1294`)
 - H-009 WARN FIXED [core]: Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED (`src/netchan.c:884;src/netchan.c:904;src/netchan.c:1038`)
 - H-010 WARN FIXED [core]: The event ring holds 15 usable entries and silently drops the overflow, so one datagram carrying 20 zero-length in-order DATA frames then a DISCONNECT loses the DISCONNECTED event the app needs to reap (`src/netchan.c:492;src/netchan.c:2351`)
-- H-011 WARN OPEN [core]: A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector) (`src/netchan.c:1376;src/netchan.c:1745`)
+- H-011 WARN FIXED [core]: A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector) (`src/netchan.c:1477`)
 - H-012 WARN FIXED [core]: netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush (`src/netchan.c:1619;src/netchan.c:630`)
 - H-013 NOTE OPEN [core]: The first packet adopts peer_addr with no return-routability check (it relies on the caller's cookie), and a PATH_CHALLENGE reply is sent to peer_addr rather than the challenging address, contradicting the comment at the call (`src/netchan.c:1697;src/netchan.c:976`)
 - H-014 NOTE OPEN [core]: When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable (`src/netchan.c:169;src/netchan.c:201`)
@@ -128,7 +128,7 @@ H-007	WARN	FIXED	core	ACK retires reliable outgoing entries that were never tran
 H-008	WARN	FIXED	core	At recv_seq wrap to 0 the ACK carries 0 meaning seq 0 received, so a duplicate of 65535 makes the sender retire an unreceived seq 0	src/netchan.c:1294	After 65536 deliveries feed a duplicate of seq 65535 and read the ACK: it must report 65535, not 0	HARDEN/core.md#H-008	commit:e3c981f
 H-009	WARN	FIXED	core	Frames are not gated by role or state: a server object accepts REDIRECT, ACCEPT revives a NEW or CLOSED client (NEW has local_id 0 so conn_id 0 passes the id check), and CHANNEL_OPEN is accepted in NEW or CLOSED	src/netchan.c:884;src/netchan.c:904;src/netchan.c:1038	Feed REDIRECT to a connected server object: it consumes the frame and queues no event; feed ACCEPT to a NEW or CLOSED client: state is unchanged and no event queued; feed CHANNEL_OPEN in NEW: no channel is opened	HARDEN/core.md#H-009	commit:1a81466
 H-010	WARN	FIXED	core	The event ring holds 15 usable entries and silently drops the overflow, so one datagram carrying 20 zero-length in-order DATA frames then a DISCONNECT loses the DISCONNECTED event the app needs to reap	src/netchan.c:492;src/netchan.c:2351	Feed that datagram and poll every event: DISCONNECTED must appear	HARDEN/core.md#H-010	commit:80de85e
-H-011	WARN	OPEN	core	A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector)	src/netchan.c:1376;src/netchan.c:1745	Trigger candidate C1, read its nonce, trigger C2, then echo C1's nonce from C1: C1 must be adopted (today it is not)	HARDEN/core.md#H-011	-
+H-011	WARN	FIXED	core	A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector)	src/netchan.c:1477	Trigger candidate C1, read its nonce, trigger C2, then echo C1's nonce from C1: C1 must be adopted (today it is not)	HARDEN/core.md#H-011	commit:cf460c8
 H-012	WARN	FIXED	core	netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush	src/netchan.c:1619;src/netchan.c:630	netchan_config(mtu=10) then feed a fragment: the config is refused, or no write lands outside the buffer under ASan	HARDEN/core.md#H-012	commit:1a81466
 H-013	NOTE	OPEN	core	The first packet adopts peer_addr with no return-routability check (it relies on the caller's cookie), and a PATH_CHALLENGE reply is sent to peer_addr rather than the challenging address, contradicting the comment at the call	src/netchan.c:1697;src/netchan.c:976	A challenge arriving from B while the peer is A must be answered to B for the stated comment to hold	HARDEN/core.md#H-013	-
 H-014	NOTE	OPEN	core	When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable	src/netchan.c:169;src/netchan.c:201	Reasoned only, environment-dependent: on a build with no OS RNG the ids drawn across many opens show well under 32 bits of entropy	HARDEN/core.md#H-014	-

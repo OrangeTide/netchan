@@ -394,3 +394,18 @@ Still open and reasoned-only in this surface: H-010, H-011, H-013, H-014.
   DISCONNECT and confirms DISCONNECTED is still polled.
 
 Still open and reasoned-only in this surface: H-011, H-013, H-014.
+
+## Round 2 phase 3, H-011 (at cf460c8)
+
+- H-011 (FIXED, cf460c8): path_challenge_begin now ignores a new candidate while
+  a validation is already in flight (path_addr.len > 0), rather than replacing
+  the candidate and nonce. The in-flight candidate owns the slot until it echoes
+  the nonce or its retry budget is spent (netchan_service clears path_addr after
+  NC_PATH_RETRIES). This stops a conn_id holder from rotating source addresses
+  to keep resetting the nonce so a genuine candidate's echo never matches, and
+  bounds PATH_CHALLENGE emission to one candidate per validation window rather
+  than a fresh burst per spoofed address. Harness: h_core_migration.c, verified
+  discriminating against the pre-fix displacement.
+
+Still open and reasoned-only in this surface: H-013, H-014. H-013 hangs on the
+H-004 threat-model decision; H-014 is environment-dependent.
