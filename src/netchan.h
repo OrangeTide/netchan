@@ -201,6 +201,13 @@ int netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
  * this. */
 #define NETCHAN_COOKIE_MAX 32
 
+/** The smallest CONNECT_INIT datagram a client sends. A cold INIT is padded up
+ * to this floor so it is never smaller than the challenge a server returns for
+ * it. A server drops any INIT below the floor, so a spoofed-source flood cannot
+ * turn the server into an amplifier: the reply is smaller than the request. The
+ * value matches NC_MIN_MTU and exceeds the 25-byte challenge. */
+#define NETCHAN_INIT_MIN_BYTES 48
+
 /** Build a CONNECT_COOKIE challenge datagram into buf, without a connection, so
  * a server can answer a cold CONNECT_INIT without allocating anything. client_id
  * is the id read from that INIT (netchan_peek_id). The client's feed routes the

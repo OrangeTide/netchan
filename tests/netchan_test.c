@@ -376,9 +376,15 @@ test_cookie_handshake(void)
     CHECK(n > 0, "challenge build failed");
     netchan_feed(client, chal, (size_t)n, &saddr, g_now);
 
-    /* The client resends INIT, now sixteen bytes larger for the cookie. */
+    /* Both INITs are padded to the anti-amplification floor, so the cold and
+     * warm datagrams are the same size; the cookie rides inside the padding
+     * budget. Check the floor holds and the warm INIT actually carries the
+     * echoed cookie. */
     warm = grab(client, init1, sizeof(init1));
-    CHECK(warm == cold + 16, "resent init did not grow by the cookie");
+    CHECK(cold == NETCHAN_INIT_MIN_BYTES, "cold init not padded to the floor");
+    CHECK(warm == NETCHAN_INIT_MIN_BYTES, "warm init not padded to the floor");
+    CHECK(netchan_peek_cookie(init1, warm, cookie, sizeof(cookie)) == 16,
+          "resent init did not carry the cookie");
 
     /* A bare server accepts the cookie INIT, stepping over the cookie. */
     netchan_feed(server, init1, warm, &caddr, g_now);

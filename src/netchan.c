@@ -704,7 +704,9 @@ ctrl_reserve(struct netchan_conn *c, size_t n)
 static void
 ctrl_connect_init(struct netchan_conn *c)
 {
-    uint8_t *p = ctrl_reserve(c, (size_t)(7 + c->cookie_len));
+    size_t frame = (size_t)(7 + c->cookie_len);
+    size_t floor = NETCHAN_INIT_MIN_BYTES - NC_HDR_INIT_SIZE;
+    uint8_t *p = ctrl_reserve(c, frame);
     if (!p) return;
     p[0] = NC_FRAME_CONNECT_INIT;
     wr32(p + 1, c->local_id);
@@ -712,6 +714,16 @@ ctrl_connect_init(struct netchan_conn *c)
     p[6] = c->cookie_len;
     if (c->cookie_len)
         memcpy(p + 7, c->cookie, c->cookie_len);
+    /* Pad the datagram up to NETCHAN_INIT_MIN_BYTES so a cold INIT is never
+     * smaller than the challenge it draws. The server drops a short INIT, so a
+     * spoofed-source flood cannot use the server as an amplifier (H-033). The
+     * padding is NC_FRAME_PADDING bytes, which the peer's parser skips. Only
+     * the INIT is queued while connecting, so this sizes the whole datagram. */
+    if (frame < floor) {
+        uint8_t *q = ctrl_reserve(c, floor - frame);
+        if (q)
+            memset(q, NC_FRAME_PADDING, floor - frame);
+    }
 }
 
 static void

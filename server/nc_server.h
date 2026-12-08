@@ -23,6 +23,9 @@ struct nc_server;
 
 struct nc_server_cfg {
     int      max_peers;         /* capacity; connections are pooled to this */
+    int      max_peers_per_addr;/* live-peer cap per source address, 0 = default
+                                 * (max(1, max_peers/8)); stops one address from
+                                 * filling the pool */
     unsigned idle_timeout_ms;   /* applied to each admitted peer, 0 = default */
     unsigned cookie_rotate_ms;  /* cookie secret rotation interval, 0 = default */
 
