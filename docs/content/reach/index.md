@@ -11,7 +11,7 @@ have done their part: each has learned its own public address with STUN, and a
 rendezvous has told each the other's. If one of them had forwarded a port, that
 would be enough; a connection to the forwarded address would arrive. Neither
 has. Both sit behind a router that drops an unsolicited packet from the
-internet. This page is the design for the piece that opens a path anyway.
+internet.
 
 `nc_reach` is the hole-punch half of reachability. Like the beacon and the nat
 helpers, it is a sibling of the protocol core rather than a feature of it: it
@@ -27,8 +27,8 @@ remembers a packet that left and lets the reply back in. That asymmetry is the
 whole of the trick. If both peers send to each other at the same moment, each
 one's outgoing packet teaches its own router to expect a reply from the other
 address, and the two packets cross in the middle. The first one each router
-sees is still outbound, so each opens its own door; by the time the other
-peer's packet arrives, the door is open and it is let through.
+sees is still outbound, so each opens its own door. By the time the other
+peer's packet arrives, the door is open and the router lets it through.
 
 After that the path is open in both directions, and nothing more about it is
 special. The ordinary `CONNECT_INIT` and `CONNECT_ACCEPT` handshake runs over
