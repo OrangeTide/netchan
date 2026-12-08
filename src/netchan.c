@@ -23,7 +23,7 @@
  * Internal constants
  ****************************************************************/
 
-#define NC_VERSION          0x02
+#define NC_VERSION          0x03
 #define NC_PKT_FLAG_INIT    0x01
 #define NC_PKT_FLAG_PKTNUM  0x02
 #define NC_HDR_INIT_SIZE    5
@@ -43,6 +43,7 @@
 #define NC_FRAME_WINDOW_UPDATE   0x0B
 #define NC_FRAME_PATH_CHALLENGE  0x0C
 #define NC_FRAME_PATH_RESPONSE   0x0D
+#define NC_FRAME_CONNECT_COOKIE  0x0E
 
 #define NC_PATH_NONCE_LEN   8
 
@@ -316,6 +317,13 @@ struct netchan_conn {
      * not raise the event again. */
     uint8_t  redirect_seen;
 
+    /* client side: a return-routability cookie to echo on CONNECT_INIT. Empty
+     * until a server challenges with CONNECT_COOKIE; the core then resends INIT
+     * carrying it. The core shuttles the bytes and never interprets them; the
+     * server side that mints and checks them is the nc_server admission layer. */
+    uint8_t  cookie[NETCHAN_COOKIE_MAX];
+    uint8_t  cookie_len;
+
     uint32_t rtt_ms;
     uint32_t rtt_min_ms;
     uint32_t pkts_sent;
@@ -427,14 +435,21 @@ ctrl_reserve(struct netchan_conn *c, size_t n)
  * Frame encoding
  ****************************************************************/
 
+/* INIT is [0x01][local_id: u32][version][cookie_len][cookie...]. A cold INIT
+ * carries cookie_len 0; once a server has challenged, the client echoes the
+ * cookie so the server can prove the client receives at its claimed address
+ * before allocating anything. */
 static void
 ctrl_connect_init(struct netchan_conn *c)
 {
-    uint8_t *p = ctrl_reserve(c, 6);
+    uint8_t *p = ctrl_reserve(c, (size_t)(7 + c->cookie_len));
     if (!p) return;
     p[0] = NC_FRAME_CONNECT_INIT;
     wr32(p + 1, c->local_id);
     p[5] = NC_VERSION;
+    p[6] = c->cookie_len;
+    if (c->cookie_len)
+        memcpy(p + 7, c->cookie, c->cookie_len);
 }
 
 static void
@@ -709,13 +724,17 @@ static int
 process_connect_init(struct netchan_conn *c, const uint8_t *p, size_t len)
 {
     uint32_t client_id;
-    uint8_t version;
+    uint8_t version, clen;
 
-    if (len < 6) return NETCHAN_ERR_PROTO;
+    if (len < 7) return NETCHAN_ERR_PROTO;
     if (!c->server) return NETCHAN_ERR_PROTO;
     client_id = rd32(p + 1);
     version = p[5];
     if (version != NC_VERSION) return NETCHAN_ERR_PROTO;
+    /* The cookie rides on INIT for the admission layer to check. The core
+     * server does not interpret it; it only steps over it. */
+    clen = p[6];
+    if (len < (size_t)(7 + clen)) return NETCHAN_ERR_PROTO;
     if (c->state == NETCHAN_STATE_NEW) {
         c->remote_id = client_id;
         c->local_id = nc_random_id();
@@ -731,7 +750,31 @@ process_connect_init(struct netchan_conn *c, const uint8_t *p, size_t len)
          * carry the wrong conn_id and the real peer would reject them. */
         ctrl_connect_accept(c);
     }
-    return 6;
+    return 7 + clen;
+}
+
+/* A connecting client answers a CONNECT_COOKIE challenge by storing the cookie
+ * and resending INIT with it, once per distinct cookie so a retransmitted
+ * challenge does not spam. A server, or an established connection, ignores it.
+ * The frame is [0x0E][cookie_len][cookie...]. */
+static int
+process_connect_cookie(struct netchan_conn *c, const uint8_t *p, size_t len)
+{
+    uint8_t clen;
+
+    if (len < 2) return NETCHAN_ERR_PROTO;
+    clen = p[1];
+    if (len < (size_t)(2 + clen)) return NETCHAN_ERR_PROTO;
+    if (!c->server && c->state == NETCHAN_STATE_CONNECTING &&
+        clen <= NETCHAN_COOKIE_MAX) {
+        if (clen != c->cookie_len || memcmp(c->cookie, p + 2, clen) != 0) {
+            memcpy(c->cookie, p + 2, clen);
+            c->cookie_len = clen;
+            ctrl_connect_init(c);
+            c->connect_sent_ms = c->now_ms;
+        }
+    }
+    return 2 + clen;
 }
 
 static int
@@ -1189,6 +1232,9 @@ parse_frames(struct netchan_conn *c, const uint8_t *data, size_t len)
         case NC_FRAME_PATH_CHALLENGE:
             consumed = process_path_challenge(c, data + pos, len - pos);
             break;
+        case NC_FRAME_CONNECT_COOKIE:
+            consumed = process_connect_cookie(c, data + pos, len - pos);
+            break;
         case NC_FRAME_PATH_RESPONSE:
             consumed = process_path_response(c, data + pos, len - pos);
             break;
@@ -1378,6 +1424,27 @@ netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
     c->connect_sent_ms = c->now_ms;
     c->connect_attempts = 1;
     return NETCHAN_OK;
+}
+
+int
+netchan_build_cookie_challenge(void *buf, size_t buflen, uint32_t client_id,
+                               const uint8_t *cookie, size_t cookie_len)
+{
+    uint8_t *p = buf;
+
+    if (cookie_len > NETCHAN_COOKIE_MAX) return NETCHAN_ERR;
+    if (buflen < (size_t)(NC_HDR_FULL_SIZE + 2 + cookie_len)) return NETCHAN_ERR;
+    /* A full packet addressed to the client's own id, so its feed routes the
+     * frame to the connecting connection. No connection is needed to send it,
+     * which is the whole point: the server allocates nothing to challenge. */
+    p[0] = NC_PKT_FLAG_PKTNUM;
+    wr32(p + 1, client_id);
+    wr16(p + 5, 0);
+    p[NC_HDR_FULL_SIZE] = NC_FRAME_CONNECT_COOKIE;
+    p[NC_HDR_FULL_SIZE + 1] = (uint8_t)cookie_len;
+    if (cookie_len)
+        memcpy(p + NC_HDR_FULL_SIZE + 2, cookie, cookie_len);
+    return (int)(NC_HDR_FULL_SIZE + 2 + cookie_len);
 }
 
 /****************************************************************

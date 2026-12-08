@@ -343,6 +343,75 @@ test_redirect_preconditions(void)
     PASS();
 }
 
+/* The admission cookie handshake at the core level: a cold INIT, a stateless
+ * challenge, and the client resending INIT with the cookie. A bare core server
+ * ignores the cookie and connects, which is the no-layer path. */
+static void
+test_cookie_handshake(void)
+{
+    struct netchan_conn *client = netchan_open(0);
+    struct netchan_conn *server = netchan_open(1);
+    struct nc_addr caddr = make_addr(0x7f000001, 10000);
+    struct nc_addr saddr = make_addr(0x7f000001, 20000);
+    struct netchan_event ev;
+    uint8_t cookie[16];
+    uint8_t chal[64], init0[64], init1[64];
+    size_t cold, warm;
+    uint32_t cid;
+    int i, n;
+
+    TEST(cookie_handshake);
+    CHECK(client && server, "alloc failed");
+    for (i = 0; i < 16; i++)
+        cookie[i] = (uint8_t)(0xA0 + i);
+
+    netchan_connect(client, &saddr);
+    cold = grab(client, init0, sizeof(init0));   /* cold INIT, no cookie */
+    CHECK(cold > 0, "no cold init");
+    cid = netchan_peek_id(init0, cold);
+
+    /* The server would answer a cold INIT with a challenge and allocate
+     * nothing; build it statelessly. */
+    n = netchan_build_cookie_challenge(chal, sizeof(chal), cid, cookie, 16);
+    CHECK(n > 0, "challenge build failed");
+    netchan_feed(client, chal, (size_t)n, &saddr, g_now);
+
+    /* The client resends INIT, now sixteen bytes larger for the cookie. */
+    warm = grab(client, init1, sizeof(init1));
+    CHECK(warm == cold + 16, "resent init did not grow by the cookie");
+
+    /* A bare server accepts the cookie INIT, stepping over the cookie. */
+    netchan_feed(server, init1, warm, &caddr, g_now);
+    CHECK(netchan_state(server) == NETCHAN_STATE_CONNECTING, "server not connecting");
+    netchan_accept(server);
+    pump(server, client, &saddr);
+    CHECK(netchan_state(client) == NETCHAN_STATE_CONNECTED, "client not connected");
+    while (netchan_poll(client, &ev)) { /* drain */ }
+    while (netchan_poll(server, &ev)) { /* drain */ }
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
+static void
+test_cookie_challenge_builder(void)
+{
+    uint8_t cookie[NETCHAN_COOKIE_MAX + 1];
+    uint8_t buf[64];
+
+    TEST(cookie_challenge_builder);
+    memset(cookie, 0, sizeof(cookie));
+    CHECK(netchan_build_cookie_challenge(buf, sizeof(buf), 1, cookie,
+          NETCHAN_COOKIE_MAX + 1) == NETCHAN_ERR, "oversize cookie not rejected");
+    CHECK(netchan_build_cookie_challenge(buf, 4, 1, cookie, 16) == NETCHAN_ERR,
+          "too-small buffer not rejected");
+    /* 7 header + 1 tag + 1 length + 16 cookie. */
+    CHECK(netchan_build_cookie_challenge(buf, sizeof(buf), 1, cookie, 16) == 25,
+          "wrong challenge length");
+    PASS();
+}
+
 static void
 test_handshake(void)
 {
@@ -1588,6 +1657,8 @@ main(void)
     test_redirect_reap();
     test_redirect_duplicate_once();
     test_redirect_preconditions();
+    test_cookie_handshake();
+    test_cookie_challenge_builder();
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return tests_passed == tests_run ? 0 : 1;

@@ -8,6 +8,37 @@ Releases are SemVer and are tagged `vMAJOR.MINOR.PATCH`. The tag is the
 release: GitHub serves a source snapshot for it, which is what
 `tools/vendor.sh` fetches.
 
+## Unreleased
+
+Work toward a sharded multiplayer server. See `docs/content/sharding/` for the
+design and the arc.
+
+### Added
+
+- Server-side redirect, the handoff a sharded server makes when a client
+  crosses a boundary. `netchan_redirect` sends a `CONNECT_REDIRECT` to a
+  connected client, moves the connection to a new `REDIRECTING` state, and
+  retransmits on the connect cadence so a single dropped datagram does not
+  strand the handoff. When the window ends the origin reaches `CLOSED` and
+  raises `NETCHAN_EV_DISCONNECTED`, so the handoff is reaped like any other
+  close rather than leaking the slot. The client acts on a redirect once, so a
+  retransmitted frame is idempotent. The receive side of the frame already
+  existed; this fills in the sender. No wire change for this part.
+- A return-routability admission cookie, so a server can prove a client
+  receives at its claimed address before allocating anything for it.
+  `CONNECT_INIT` now carries an optional cookie, a new `CONNECT_COOKIE` frame
+  carries the challenge, and `netchan_build_cookie_challenge` builds that
+  challenge datagram without a connection. A connecting client answers a
+  challenge by resending its INIT with the cookie. The core only shuttles the
+  cookie bytes; minting and checking them is the `nc_server` admission layer.
+
+### Changed
+
+- Wire version bumped from `0x02` to `0x03`. `CONNECT_INIT` gained a cookie
+  length byte and an optional cookie, so a `0x02` peer and a `0x03` peer will
+  not complete a handshake. This is the SemVer contract for the release that
+  carries it.
+
 ## 0.12.0 - 2026-11-16
 
 ### Changed

@@ -166,6 +166,20 @@ int netchan_accept(struct netchan_conn *c);
 int netchan_redirect(struct netchan_conn *c, const struct nc_addr *to,
                      uint32_t new_conn_id);
 
+/** The largest return-routability cookie the core will carry on a CONNECT_INIT
+ * or a CONNECT_COOKIE. The admission layer chooses the actual size at or below
+ * this. */
+#define NETCHAN_COOKIE_MAX 32
+
+/** Build a CONNECT_COOKIE challenge datagram into buf, without a connection, so
+ * a server can answer a cold CONNECT_INIT without allocating anything. client_id
+ * is the id read from that INIT (netchan_peek_id). The client's feed routes the
+ * frame to its connecting connection, which echoes the cookie on its next INIT.
+ * Returns the datagram length, or NETCHAN_ERR if cookie_len exceeds
+ * NETCHAN_COOKIE_MAX or buf is too small. */
+int netchan_build_cookie_challenge(void *buf, size_t buflen, uint32_t client_id,
+                                   const uint8_t *cookie, size_t cookie_len);
+
 /****************************************************************
  * Packet I/O -- application owns the UDP socket
  ****************************************************************/
