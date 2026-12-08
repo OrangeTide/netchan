@@ -1469,15 +1469,18 @@ validate_migration(struct netchan_conn *c, const uint8_t *frames, size_t len)
 /*
  * A datagram arrived from an address other than peer_addr. Before the core
  * trusts it, challenge the candidate so a spoofed source address cannot move
- * the session. A burst of packets from the same new address must not restart
- * an in-flight challenge, so a candidate already under validation is left
- * alone; a different candidate replaces it with a fresh nonce.
+ * the session. Only one validation runs at a time: while a challenge is in
+ * flight the slot is owned by that candidate until it answers or its retry
+ * budget is spent (netchan_service clears path_addr). A different candidate
+ * does not displace it. Were displacement allowed, a holder of the conn_id
+ * could rotate source addresses to keep resetting the nonce, so the genuine
+ * candidate's echo would never match, and could aim a fresh burst of challenge
+ * datagrams at each spoofed address (a reflector). (H-011)
  */
 static void
 path_challenge_begin(struct netchan_conn *c, const struct nc_addr *cand)
 {
-    if (c->path_addr.len == cand->len &&
-        memcmp(c->path_addr.a, cand->a, cand->len) == 0)
+    if (c->path_addr.len > 0)
         return;
     c->path_addr = *cand;
     nc_random_nonce(c->path_nonce);

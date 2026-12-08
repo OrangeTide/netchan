@@ -109,3 +109,18 @@ DISCONNECT, then polls every event. Open: the 20 data events filled the 15-entry
 ring and the DISCONNECTED event was dropped (`data events=15 disconnect=0`).
 Fixed: the data events coalesce to one and the disconnect is delivered from the
 poll sideband (`data events=1 disconnect=1`), `survived`.
+
+## h_core_migration.c  (core H-011, migration-candidate displacement)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_migration.c -o h_core_migration
+./h_core_migration
+```
+
+Starts a path challenge for candidate C1, reads its nonce, then presents a
+second candidate C2 while C1 is still in flight, then has C1 echo its original
+nonce. Open: C2 displaced C1 and reset the nonce, so C1's echo did not match and
+the session did not migrate (`DISPLACED`). Fixed: the in-flight validation owns
+the slot, so C1's echo still matches and the session migrates to C1,
+`survived`.
