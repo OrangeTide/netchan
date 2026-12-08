@@ -192,6 +192,61 @@ $(test_keystore_RUN)
 endef
 TEST_TARGETS += test_keystore
 
+# --- parser fuzz targets: one per auxiliary untrusted-byte decoder ---
+# Same FUZZ_STANDALONE shape as fuzz_netchan_feed: a main() replays a corpus so
+# every compiler in the matrix runs it, and a crash the fuzzer finds becomes a
+# checked-in regression. Real fuzzing uses clang -fsanitize=fuzzer against the
+# same entry point.
+EXECUTABLES += fuzz_beacon
+fuzz_beacon_DIR := $(ROOT)
+fuzz_beacon_SRCS = fuzz_beacon.c
+fuzz_beacon_LIBS = nc_beacon
+fuzz_beacon_CPPFLAGS = -DFUZZ_STANDALONE
+define fuzz_beacon_TESTCMD
+$(fuzz_beacon_RUN) $(fuzz_beacon_DIR)fuzz_beacon_corpus/*
+endef
+TEST_TARGETS += fuzz_beacon
+
+EXECUTABLES += fuzz_stun
+fuzz_stun_DIR := $(ROOT)
+fuzz_stun_SRCS = fuzz_stun.c
+fuzz_stun_LIBS = nc_nat
+fuzz_stun_CPPFLAGS = -DFUZZ_STANDALONE
+define fuzz_stun_TESTCMD
+$(fuzz_stun_RUN) $(fuzz_stun_DIR)fuzz_stun_corpus/*
+endef
+TEST_TARGETS += fuzz_stun
+
+EXECUTABLES += fuzz_reach
+fuzz_reach_DIR := $(ROOT)
+fuzz_reach_SRCS = fuzz_reach.c
+fuzz_reach_LIBS = nc_reach
+fuzz_reach_CPPFLAGS = -DFUZZ_STANDALONE $(NETCHAN_SRC_INC)
+define fuzz_reach_TESTCMD
+$(fuzz_reach_RUN) $(fuzz_reach_DIR)fuzz_reach_corpus/*
+endef
+TEST_TARGETS += fuzz_reach
+
+EXECUTABLES += fuzz_auth
+fuzz_auth_DIR := $(ROOT)
+fuzz_auth_SRCS = fuzz_auth.c
+fuzz_auth_LIBS = nc_auth monocypher
+fuzz_auth_CPPFLAGS = -DFUZZ_STANDALONE
+define fuzz_auth_TESTCMD
+$(fuzz_auth_RUN) $(fuzz_auth_DIR)fuzz_auth_corpus/*
+endef
+TEST_TARGETS += fuzz_auth
+
+EXECUTABLES += fuzz_keystore
+fuzz_keystore_DIR := $(ROOT)
+fuzz_keystore_SRCS = fuzz_keystore.c
+fuzz_keystore_LIBS = nc_keystore monocypher
+fuzz_keystore_CPPFLAGS = -DFUZZ_STANDALONE
+define fuzz_keystore_TESTCMD
+$(fuzz_keystore_RUN) $(fuzz_keystore_DIR)fuzz_keystore_corpus/*
+endef
+TEST_TARGETS += fuzz_keystore
+
 # --- the multi-peer server layer: admission, demux, reap, capacity ---
 # Socketless like the core tests: a plain core connection stands in for a
 # client and the two halves are pumped in one process. It links nc_server, so

@@ -128,6 +128,54 @@ jobs:
             timeout-*
           if-no-files-found: ignore
 
+  # The same live exploration for the auxiliary decoders. Each is a short run
+  # from the checked-in corpus; the suite already replays that corpus on every
+  # job, this adds new territory. One matrix entry per decoder, since they pull
+  # different sources and include paths.
+  fuzz-parsers:
+    name: fuzz ${{ matrix.stem }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stem: beacon
+            build: -Idiscovery -Isrc -Iidl tests/fuzz_beacon.c discovery/nc_beacon.c
+          - stem: stun
+            build: -Inat -Isrc tests/fuzz_stun.c nat/nc_nat.c
+          - stem: reach
+            build: -Ireach -Isrc tests/fuzz_reach.c reach/nc_reach.c
+          - stem: auth
+            build: -Iauth -Isrc -Iidl -Ithird_party tests/fuzz_auth.c auth/nc_auth.c auth/nc_auth_ia.c third_party/monocypher.c
+          - stem: keystore
+            build: -Iauth -Isrc -Iidl -Ithird_party tests/fuzz_keystore.c auth/keystore.c third_party/monocypher.c
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the fuzzer
+        run: |
+          clang -fsanitize=fuzzer,address,undefined \
+            -fno-omit-frame-pointer -g -O1 -Wall -W \
+            ${{ matrix.build }} -o fz
+
+      - name: Fuzz
+        run: |
+          mkdir -p corpus
+          cp tests/fuzz_${{ matrix.stem }}_corpus/* corpus/
+          ./fz corpus -max_total_time=60 -max_len=1024 -print_final_stats=1
+
+      - name: Save any crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.stem }}
+          path: |
+            crash-*
+            leak-*
+            timeout-*
+          if-no-files-found: ignore
+
   vendorable:
     name: cc-only core build
     runs-on: ubuntu-latest
