@@ -104,21 +104,23 @@ someone who means to connect.
 ## What `nc_nat` does not do
 
 **It does not open a router's port.** Asking a router to forward a port by
-itself is out of scope for netchan. It is IO and timers all the way down, it is
-the largest new attack surface a networking library could add because it reaches
-out to a device on the LAN and parses what it says back, and it works on fewer
-routers every year while doing nothing at all against carrier-grade NAT. The
-cost is high, the benefit is shrinking, and it is not a goal here.
+itself is out of scope for netchan. It is IO and timers all the way down. It is
+the largest new attack surface a networking library could add, because it
+reaches out to a device on the LAN and parses what it says back. And it works on
+fewer routers every year while doing nothing at all against carrier-grade NAT.
+The cost is high, the benefit is shrinking, and it is not a goal here.
 
 **It does not punch through a router that will not forward a port.** That is the
 real answer to two peers who both sit behind uncooperative NATs, and it is a
 larger thing than an address helper: both peers learn their public addresses,
 which `nc_stun_*` already does, a rendezvous server tells each the other's, and
 both start sending at once so each side's outgoing packet opens the path for the
-other's. The groundwork is present. The `CONNECT_REDIRECT` frame and the
-`NETCHAN_EV_REDIRECT` event already carry an address and a connection id from one
-peer to another, and `nc_addr` stays opaque throughout, so the punched path can
-be v4 or v6 without the mechanism caring. What is missing is the rendezvous
-server, the both-sides-at-once timing, and the retry policy for the first packets
-crossing in flight. That is the direction these helpers point at, so the choice
-to stop at address learning for now stays an informed one.
+other's. The groundwork is present, and the next sibling is now built. The
+`CONNECT_REDIRECT` frame and the `NETCHAN_EV_REDIRECT` event already carry an
+address and a connection id from one peer to another, and `nc_addr` stays opaque
+throughout, so the punched path can be v4 or v6 without the mechanism caring.
+[`nc_reach`](../reach/) takes it from there: it derives the session the two peers
+share and builds the punch and punch-ack packets. What stays with the
+application is the rendezvous that introduces the two peers and the cadence of
+the punches. Address learning here and punching there are separate siblings on
+purpose, each small enough to vendor alone.
