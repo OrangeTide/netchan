@@ -17,6 +17,9 @@ compile_commands.json
 /id_netchan
 /id_rogue
 
+# Free Pascal compiled units, dropped beside a .pas when fpc builds in place
+*.ppu
+
 # working notes, not part of the library
 TODO.md
 plan.md

@@ -26,7 +26,10 @@ NETCHAN_IDL_INC := -I$(ROOT)
 
 # The IDL compiler. MICROSER_GEN is the command; MICROSER_GEN_DEPS is what a
 # codegen rule lists as a prerequisite so it reruns when the compiler changes,
-# not only when the .idl does. The .sh is a thin wrapper and the .awk is the
-# compiler proper, so both belong in the dependency.
+# not only when the .idl does. The .sh is a thin wrapper; the compiler proper
+# is the shared parser plus one backend awk per language, so all of them
+# belong in the dependency. Pass -l pascal to MICROSER_GEN for the Pascal unit
+# (microser.pas is its runtime); the default is C.
 MICROSER_GEN := $(ROOT)microser-gen.sh
-MICROSER_GEN_DEPS := $(ROOT)microser-gen.sh $(ROOT)microser-gen.awk
+MICROSER_GEN_DEPS := $(ROOT)microser-gen.sh $(ROOT)microser-parse.awk \
+                     $(ROOT)microser-gen-c.awk $(ROOT)microser-gen-pascal.awk

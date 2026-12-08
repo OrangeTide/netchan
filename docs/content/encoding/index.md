@@ -39,3 +39,15 @@ From that block the compiler generates a tag constant per message, an encode hel
 
 An unknown tag is not an error. The body carries its own length, so the decoder steps over a message type it does not recognize and reports the type as `CHAT_NONE`, the same forward compatibility the field level gives you. Tag numbers can follow a hierarchy, for instance one range for control and another for data, since a tag is a full byte. `examples/typed/` shows the whole path end to end. Generation runs at build time and needs a POSIX `awk`; a project that would rather not run it can copy `idl/microser.h` and write the structs by hand.
 
+## Other languages
+
+The wire format is the contract, not the C. One `.idl` can drive a peer written in another language, as long as that peer lays the same bytes on the wire. The compiler picks a backend with `-l`:
+
+    idl/microser-gen.sh -l pascal chat.idl chat
+
+With `-l pascal` it writes a Free Pascal unit instead of a C pair. The unit declares a record per message, an `Encode` and `Decode` function for each, and, for a `dispatch` block, a tagged-union record and the same tag constants the C header defines. Its runtime is `idl/microser.pas`, the Pascal twin of `microser.h`. A `bytes` or `string` field decodes zero-copy there too, as a `PByte` into the caller's buffer and a length, so nothing allocates on either side. The default backend is C, so an existing build is unaffected.
+
+The two backends share one parser. `microser-parse.awk` reads and checks the `.idl` into a model, and a per-language file turns that model into source: `microser-gen-c.awk` or `microser-gen-pascal.awk`. A third language is a third backend against the same parser, not a second parser to keep in step.
+
+Compatibility is tested, not asserted. `tests/microser_golden.c` and `tests/microser_golden.pas` encode the same messages and print the frames as hex, and `tests/microser_pascal.sh` diffs the two. On this repository's test machine it also cross-builds both for arm32, runs them under qemu, and folds those frames into the same diff, so the format is shown to hold across language and across a 64-bit and a 32-bit CPU. The byte-level little-endian codecs in both runtimes are what make that true regardless of the host's own byte order.
+

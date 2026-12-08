@@ -34,6 +34,22 @@ $(microser_test_RUN)
 endef
 TEST_TARGETS += microser_test
 
+# The same .idl also compiles to Free Pascal. When the Pascal toolchain is on
+# (NETCHAN_PASCAL=1, the switch the bindings use), run microser_pascal.sh right
+# after the C test: it generates both languages from microser_proto.idl, builds
+# and runs them, and diffs the encoded bytes to prove the two codecs agree on
+# the wire. It needs fpc and is never run under emscripten, which fpc does not
+# target. Set QEMU_ARM (and FPC_ARM=1 with an arm-capable fpc) to fold an arm32
+# cross build into the same comparison; see the script header.
+ifeq ($(NETCHAN_PASCAL),1)
+ifneq ($(_TARGET_OS),Emscripten)
+define microser_test_TESTCMD
+$(microser_test_RUN)
+FPC="$(FPC)" sh $(microser_test_DIR)microser_pascal.sh
+endef
+endif
+endif
+
 # --- protocol core: connect, channels, loss, reorder, flow control ---
 EXECUTABLES += netchan_test
 netchan_test_DIR := $(ROOT)
