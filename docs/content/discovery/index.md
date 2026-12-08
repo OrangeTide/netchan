@@ -30,7 +30,7 @@ never sees one.
 The body is [IDL](../encoding/)-encoded, and forward compatibility is the whole
 reason. A server browser shipped last year has to read a beacon from a server
 shipped this year, show the fields it understands, and quietly ignore the rest.
-A reader that skips a tag it has never heard of gives that for nothing, and the
+A reader that skips a tag it has never heard of gives that for nothing. The
 alternative is a browser that goes blind every time a server adds a field.
 
 The whole packet stays well inside 512 bytes, so it survives any link without
@@ -70,7 +70,7 @@ machine with two network interfaces sends of itself.
 
 `key` authenticates nothing on its own. What it does is let a client match a
 beacon against a `known_hosts` entry it already holds, which is the trust path
-the registration design assumes: the key arrives from the installer or over
+the registration design assumes. The key arrives from the installer or over
 HTTPS, and the beacon only says which of the keys you already trust is on this
 address.
 
