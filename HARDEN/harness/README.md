@@ -1,0 +1,53 @@
+# HARDEN harnesses
+
+Each harness reproduces one finding and runs its falsifier. Build from the
+repository root so `src/...` and `transport/...` resolve. The core has no
+dependency beyond libc; the crypto harnesses also need `third_party/monocypher`.
+
+A harness that includes a real `.c` directly (a unity build) carries its own
+copy of that translation unit and does not link the normally-built library.
+
+## Expected output after the fixes in round 1
+
+Every harness below prints `survived` (or returns 0) on the fixed tree. While
+the finding was open it instead tripped the sanitizer or returned the bad value
+noted per harness.
+
+## h_core_frag.c  (core H-001, fragment reassembly compaction overflow)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_frag.c -o h_core_frag
+./h_core_frag
+```
+
+Feeds two crafted DATA fragments whose sizes pass the per-fragment offset bound
+but whose compaction destination runs past the pool buffer. A one-buffer pool
+puts the store at the end of the allocation so the overflow lands in an ASan
+redzone (discriminating). Open: `AddressSanitizer: heap-buffer-overflow ... in
+memmove`. Fixed: `survived`.
+
+## h_ws_len.c  (crypto-transport H-001, WebSocket 64-bit length overflow)
+
+```
+cc -g -fsanitize=address,undefined -I transport \
+    HARDEN/harness/h_ws_len.c transport/nc_ws.c -o h_ws_len
+./h_ws_len
+```
+
+Parses a frame declaring a near-2^64 payload. Open: returns 9 with
+`payload_len` SIZE_MAX (the wrap passed the fully-arrived check). Fixed: returns
+-1, `survived`. The masked form is deliberately not exercised; it would spin
+~2^64 iterations, which is the bug, not a test to run.
+
+## h_size.c  (core H-003, sizing multiplication overflow)
+
+```
+cc -g -fsanitize=address,undefined -I src \
+    HARDEN/harness/h_size.c src/netchan.c -o h_size
+./h_size
+```
+
+Asks for a sizing whose `pool_bufs * max_msg` overflows size_t. Open:
+`netchan_open_sized` returns a non-NULL undersized connection. Fixed: footprint
+0 and open NULL, and the default sizing is still accepted; `survived`.
