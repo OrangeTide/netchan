@@ -80,6 +80,7 @@
 #define NC_CONNECT_RETRIES  5
 #define NC_PING_INTERVAL_MS 5000
 #define NC_PATH_RETRY_MS    500     /* resend an unanswered path challenge */
+#define NC_FRAG_TIMEOUT_MS  10000   /* drop a partial reassembly after this idle */
 #define NC_PATH_RETRIES     4       /* then give up on the candidate address */
 
 /****************************************************************
@@ -249,6 +250,7 @@ struct nc_frag_asm {
     uint32_t bitmask;
     int      buf;    /* pool index for the reassembly scratch, NC_NOBUF when empty */
     size_t   offsets[NC_MAX_FRAGS];
+    uint32_t last_ms;  /* clock at the last fragment seen, for the stale reaper */
     uint8_t  active;
 };
 
@@ -270,6 +272,10 @@ struct netchan_chan {
 
     /* receiver state */
     uint16_t recv_seq;
+    uint8_t  recv_started;  /* set once recv_seq has advanced, so ack_seq
+                             * (recv_seq - 1) stays correct across the 16-bit
+                             * wrap and is never sent before the first in-order
+                             * delivery (H-008) */
     uint32_t recv_window;
     uint32_t recv_buffered;
     struct nc_recv_entry recv_queue[NC_RECV_QUEUE];
@@ -451,6 +457,18 @@ pool_put(struct netchan_conn *c, int idx)
     if (idx == NC_NOBUF)
         return;
     c->pool_free[c->pool_free_top++] = idx;
+}
+
+/*
+ * Speculative receive buffering (out-of-order reorder slots) may take at most
+ * half the pool, so a peer that floods a channel with out-of-order reliable
+ * frames cannot drain every buffer and starve the local send path (H-006). The
+ * reserved half stays available to netchan_chan_write and to in-order delivery.
+ */
+static int
+pool_may_speculate(struct netchan_conn *c)
+{
+    return c->pool_free_top > c->pool_bufs / 2;
 }
 
 static uint8_t *
@@ -750,6 +768,7 @@ chan_deliver_reordered(struct netchan_chan *ch)
         r->buf = NC_NOBUF;
         r->valid = 0;
         ch->recv_seq++;
+        ch->recv_started = 1;
     }
 }
 
@@ -784,6 +803,7 @@ frag_alloc(struct netchan_chan *ch, uint16_t seq, uint8_t total)
             f->total = total;
             f->active = 1;
             f->buf = b;
+            f->last_ms = ch->conn->now_ms;
             return f;
         }
     }
@@ -1131,6 +1151,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                     f->offsets[frag_idx] = data_len;
                     f->bitmask |= (1u << frag_idx);
                     f->have++;
+                    f->last_ms = c->now_ms;
                     if (f->have == f->total) {
                         /* compact fragments in place, then deliver */
                         uint8_t *base = pool_ptr(c, f->buf);
@@ -1170,13 +1191,15 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
             if (chan_recv_enqueue(ch, payload, data_len) == NETCHAN_OK) {
                 ev_push(c, NETCHAN_EV_DATA, ch);
                 ch->recv_seq++;
+                ch->recv_started = 1;
                 chan_deliver_reordered(ch);
             }
         } else {
             int16_t diff = (int16_t)(seq - ch->recv_seq);
             if (diff > 0 && diff < NC_REORDER_SLOTS) {
                 int slot = seq % NC_REORDER_SLOTS;
-                if (!ch->reorder[slot].valid && data_len <= c->max_msg) {
+                if (!ch->reorder[slot].valid && data_len <= c->max_msg &&
+                    pool_may_speculate(c)) {
                     int b = pool_get(c);
                     if (b != NC_NOBUF) {
                         memcpy(pool_ptr(c, b), payload, data_len);
@@ -1203,6 +1226,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                 f->offsets[frag_idx] = data_len;
                 f->bitmask |= (1u << frag_idx);
                 f->have++;
+                f->last_ms = c->now_ms;
                 if (f->have == f->total) {
                     /* compact fragments in place */
                     uint8_t *base = pool_ptr(c, f->buf);
@@ -1219,13 +1243,15 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                         if (chan_recv_enqueue(ch, base, pos) == NETCHAN_OK) {
                             ev_push(c, NETCHAN_EV_DATA, ch);
                             ch->recv_seq++;
+                            ch->recv_started = 1;
                             chan_deliver_reordered(ch);
                         }
                     } else {
                         int16_t diff = (int16_t)(seq - ch->recv_seq);
                         if (diff > 0 && diff < NC_REORDER_SLOTS) {
                             int slot = seq % NC_REORDER_SLOTS;
-                            if (!ch->reorder[slot].valid && pos <= c->max_msg) {
+                            if (!ch->reorder[slot].valid && pos <= c->max_msg &&
+                                pool_may_speculate(c)) {
                                 int b = pool_get(c);
                                 if (b != NC_NOBUF) {
                                     memcpy(pool_ptr(c, b), base, pos);
@@ -1250,8 +1276,16 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
 #endif
     }
 
-    ch->need_ack = 1;
-    ch->ack_seq = ch->recv_seq > 0 ? ch->recv_seq - 1 : 0;
+    /* Acknowledge the highest in-order sequence received, which is recv_seq - 1
+     * with 16-bit wrap. Only once something has been delivered: before the
+     * first in-order message recv_seq is still 0 and there is nothing to ack,
+     * so a bare recv_seq - 1 would wrongly claim seq 65535. After the wrap past
+     * 65535, recv_seq is 0 again but recv_started is set, so the ack correctly
+     * reports 65535 rather than 0 (H-008). */
+    if (ch->recv_started) {
+        ch->need_ack = 1;
+        ch->ack_seq = (uint16_t)(ch->recv_seq - 1);
+    }
     return 8 + data_len;
 }
 
@@ -2092,10 +2126,13 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
         }
     }
 
-    /* retransmit for reliable channels */
+    /* retransmit for the reliable-like channels (reliable and stream); only
+     * unreliable is fire-and-forget. A stream entry is kept in the outgoing
+     * window the same way, so without this it would sit there unsent and never
+     * be acknowledged (H-016). */
     for (int i = 0; i < NC_MAX_CHANNELS; i++) {
         struct netchan_chan *ch = c->channels[i];
-        if (!ch || ch->role != 0 || ch->type != NETCHAN_RELIABLE) continue;
+        if (!ch || ch->role != 0 || ch->type == NETCHAN_UNRELIABLE) continue;
 
         for (int j = 0; j < NC_OUTGOING_SLOTS; j++) {
             struct nc_outgoing *o = &ch->outgoing[j];
@@ -2125,6 +2162,25 @@ netchan_service(struct netchan_conn *c, uint32_t now_ms)
             }
         }
     }
+
+#ifndef NETCHAN_NO_REASSEMBLY
+    /* Reap partial reassemblies that have gone idle. Without this, a handful of
+     * incomplete fragmented messages (ordinary unreliable loss is enough) pin
+     * every frag slot and its pool buffer forever, so no later fragmented
+     * message on the channel can ever be reassembled (H-005). */
+    for (int i = 0; i < NC_MAX_CHANNELS; i++) {
+        struct netchan_chan *ch = c->channels[i];
+        if (!ch) continue;
+        for (int j = 0; j < NC_FRAG_SLOTS; j++) {
+            struct nc_frag_asm *f = &ch->frags[j];
+            if (f->active &&
+                nc_ms_since(now_ms, f->last_ms) >= NC_FRAG_TIMEOUT_MS) {
+                frag_free(ch, f);
+                c->frags_dropped++;
+            }
+        }
+    }
+#endif
 
     return next_ms;
 }
@@ -2206,8 +2262,10 @@ netchan_chan_write(struct netchan_chan *ch, const void *data, size_t len)
     if (len == 0) return 0;
     if (len > ch->conn->max_msg) return NETCHAN_ERR_TOOBIG;
 
-    /* flow control: check window */
-    if (ch->type == NETCHAN_RELIABLE && ch->state == 1) {
+    /* flow control: check window. The reliable-like types (reliable and
+     * stream) are acknowledged and so track in-flight bytes; unreliable is
+     * fire-and-forget and has no window. */
+    if (ch->type != NETCHAN_UNRELIABLE && ch->state == 1) {
         if (ch->bytes_in_flight + len > ch->send_window)
             return NETCHAN_ERR_FLOW;
     }
@@ -2237,7 +2295,11 @@ netchan_chan_write(struct netchan_chan *ch, const void *data, size_t len)
         return NETCHAN_ERR_TOOBIG;
     }
 
-    if (ch->type == NETCHAN_RELIABLE)
+    /* Track in-flight bytes for the reliable-like types so the ACK that later
+     * clears this entry decrements a count it incremented. Incrementing only
+     * for reliable while process_ack decremented for stream too underflowed
+     * bytes_in_flight (H-016). */
+    if (ch->type != NETCHAN_UNRELIABLE)
         ch->bytes_in_flight += len;
 
     ch->msgs_sent++;

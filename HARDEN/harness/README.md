@@ -79,3 +79,19 @@ object queues no event and a CHANNEL_OPEN is ignored outside CONNECTED (H-009);
 a tiny mtu is clamped to the floor (H-012); a CHANNEL_OPEN with an out-of-range
 direction opens no channel (H-015). Open: the matching check prints a diagnostic
 and the program returns non-zero. Fixed: `survived`.
+
+## h_core_resource.c  (core H-005, H-006, H-008, H-016, receive-side resources)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_resource.c -o h_core_resource
+./h_core_resource
+```
+
+Runs one check per finding: a partial reassembly is reaped after it goes idle so
+four stuck partials do not pin every frag slot (H-005); out-of-order reliable
+frames cannot drain the whole pool, leaving at least half for the send path
+(H-006); the ACK reports 65535 rather than 0 at the 16-bit sequence wrap
+(H-008); a stream channel is retransmitted when its ACK is lost (H-016). Open:
+the matching check prints a diagnostic and the program returns non-zero. Fixed:
+`survived`.
