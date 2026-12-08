@@ -433,3 +433,25 @@ H-004 threat-model decision; H-014 is environment-dependent.
 
 Still open and reasoned-only in this surface: H-014 (weak fallback RNG,
 environment-dependent).
+
+## Round 2 phase 3, H-014 (at 98c5fe0)
+
+- H-014 (FIXED, 98c5fe0): two changes. getrandom(2) is now tried first on Linux
+  (raw syscall, no libc version or /dev dependency), with /dev/urandom as a
+  second try and rand_s on Windows, so ids and path nonces still come from the
+  OS in the common "no /dev" environments (chroot, early boot, container) that
+  used to fall through to the mixer. The last-resort mixer, reached only when
+  every OS source fails, no longer returns a bare millisecond clock XOR a fixed
+  stack address (which repeated within a millisecond, so a nonce's two words
+  were identical); it mixes the nanosecond clock, a stack and a code address,
+  and a per-call counter through a splitmix64 finalizer. This is explicitly not
+  a cryptographic generator: with no OS entropy the values remain guessable, and
+  the code comment now points such a deployment at the nc_crypto decorator.
+
+  The finding was "reasoned only, environment-dependent". It is now runnable:
+  built -DNETCHAN_NO_OS_RANDOM (which forces the fallback), harness h_core_rng.c
+  draws 2000 ids and confirms no collision and that a nonce's halves differ. The
+  pre-fix mixer was reproduced standalone and fails both checks.
+
+This closes the last open core robustness row. Remaining in this surface:
+H-004 (HOLD, the plaintext-conn_id trust model, for a reader to judge).

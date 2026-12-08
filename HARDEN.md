@@ -60,7 +60,7 @@ H-010	WARN	FIXED	core	The event ring holds 15 usable entries and silently drops 
 H-011	WARN	FIXED	core	A holder of the conn_id can displace an in-flight migration candidate by rotating source addresses (each replaces the candidate and nonce), and each trigger sends up to 4 PATH_CHALLENGE datagrams to a spoofed address (a reflector)	src/netchan.c:1477	Trigger candidate C1, read its nonce, trigger C2, then echo C1's nonce from C1: C1 must be adopted (today it is not)	HARDEN/core.md#H-011	commit:cf460c8
 H-012	WARN	FIXED	core	netchan_config accepts any mtu; an mtu below 15 wraps max_frag_payload so the fragment offset wraps and the reassembly bound passes for a wild offset, and an mtu below 7 underflows the control flush	src/netchan.c:1619;src/netchan.c:630	netchan_config(mtu=10) then feed a fragment: the config is refused, or no write lands outside the buffer under ASan	HARDEN/core.md#H-012	commit:1a81466
 H-013	NOTE	FIXED	core	The first packet adopts peer_addr with no return-routability check (it relies on the caller's cookie), and a PATH_CHALLENGE reply is sent to peer_addr rather than the challenging address, contradicting the comment at the call	src/netchan.c:1046;src/netchan.c:1844	Feed a PATH_CHALLENGE and send: the PATH_RESPONSE is addressed to peer_addr and carries the echoed nonce (the deliberate reply-to-peer_addr behavior, now documented; reply-to-source would reflect to a conn_id holder's spoofed source)	HARDEN/core.md#H-013	commit:4d025af
-H-014	NOTE	OPEN	core	When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable	src/netchan.c:169;src/netchan.c:201	Reasoned only, environment-dependent: on a build with no OS RNG the ids drawn across many opens show well under 32 bits of entropy	HARDEN/core.md#H-014	-
+H-014	NOTE	FIXED	core	When /dev/urandom is unavailable the fallback for ids and migration nonces is a clock-timed multiply XOR a stack address, which is weak and partially predictable	src/netchan.c:178;src/netchan.c:215	Built -DNETCHAN_NO_OS_RANDOM to force the fallback, 2000 drawn ids are all distinct and a nonce's two words differ (the old mixer collided within a millisecond); getrandom(2) is now the primary Linux source so the fallback is reached far less often, and it is still not cryptographic (that needs nc_crypto)	HARDEN/core.md#H-014	commit:98c5fe0
 H-015	NOTE	FIXED	core	CHANNEL_OPEN does not validate dir or type, so a dir other than 0 or 1 becomes a sender role	src/netchan.c:1047	Feed CHANNEL_OPEN with dir=7: no channel is opened (c->channels[id] stays NULL)	HARDEN/core.md#H-015	commit:1a81466
 H-016	NOTE	FIXED	core	STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE	src/netchan.c:2127;src/netchan.c:2268	Open a stream channel, write and send, drop the ACK, pass the timeout: retransmissions must be greater than 0	HARDEN/core.md#H-016	commit:e3c981f
 H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer	transport/nc_ws.c:303	HARDEN/harness/h_ws_len.c: a frame with a 2^64-near length returns -1 (survived); before the fix it returned 9 with payload_len SIZE_MAX	HARDEN/crypto-transport.md#H-001	commit:9cf9e46
@@ -114,6 +114,17 @@ H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth deco
 
 ## Round log
 
+- 2026-12-08, round 2 phase 3, H-014 at 98c5fe0: weak id/nonce fallback. FIXED
+  in 98c5fe0: getrandom(2) is tried first on Linux so ids and path nonces come
+  from the OS even where /dev is not mounted, and the last-resort mixer (reached
+  only when every OS source fails) gains a per-call counter and a splitmix64
+  finalizer so it no longer repeats within a millisecond or halves a nonce. The
+  mixer is still not cryptographic by design; the comment points a deployment
+  that needs unguessable ids at the nc_crypto decorator. The finding moved from
+  "reasoned only" to runnable: NETCHAN_NO_OS_RANDOM forces the fallback and
+  harness h_core_rng.c checks for collisions and halved nonces. This closes the
+  last open core robustness row; H-004 (HOLD) is the only core row left and
+  awaits the threat-model decision.
 - 2026-12-08, round 2 phase 3, H-013 at 4d025af: PATH_CHALLENGE reply address.
   Resolved as deliberate behavior with corrected documentation (the user chose
   this over the QUIC-style reply-to-source alternative). The PATH_RESPONSE is
