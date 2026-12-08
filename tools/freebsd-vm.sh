@@ -49,7 +49,7 @@ MONITOR="$VMDIR/monitor.sock"
 PIDFILE="$VMDIR/qemu.pid"
 
 # Repo root is the parent of this script's directory.
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 -o ConnectTimeout=6 -o BatchMode=yes"
