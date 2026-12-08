@@ -1626,6 +1626,102 @@ test_content_type_truncation(void)
     PASS();
 }
 
+/* Phase 3: the per-connection footprint scales with the sizing, so a shard
+ * pays for the players it chose to support rather than a compile-time maximum. */
+static void
+test_sizing_footprint(void)
+{
+    struct netchan_sizing def, small, big;
+    size_t f_def, f_small, f_big, f_null;
+
+    TEST(sizing_footprint);
+    netchan_sizing_default(&def);
+
+    small = def;
+    small.pool_bufs = 8;
+    small.max_msg = 256;
+    small.max_chan = 2;
+
+    big = def;
+    big.pool_bufs = def.pool_bufs * 2;
+
+    f_null = netchan_footprint(NULL);
+    f_def = netchan_footprint(&def);
+    f_small = netchan_footprint(&small);
+    f_big = netchan_footprint(&big);
+
+    CHECK(f_null == f_def, "NULL sizing is not the default sizing");
+    CHECK(f_small < f_def, "a small profile is not smaller than the default");
+    CHECK(f_big > f_def, "doubling the buffer count did not grow the footprint");
+    /* The buffer store dominates: doubling pool_bufs adds at least one store. */
+    CHECK(f_big - f_def >= (size_t)def.pool_bufs * def.max_msg,
+          "the extra buffers did not account for the growth");
+    /* A zero field falls back to the default, so an all-zero sizing matches. */
+    {
+        struct netchan_sizing zero;
+        memset(&zero, 0, sizeof(zero));
+        CHECK(netchan_footprint(&zero) == f_def, "zero sizing is not the default");
+    }
+    PASS();
+}
+
+/* A connection opened at the smallest sensible profile still completes the
+ * handshake and moves a message, so the sizing path is not just smaller on
+ * paper. */
+static void
+test_small_profile_handshake_and_data(void)
+{
+    struct netchan_sizing small;
+    struct netchan_conn *client, *server;
+    struct nc_addr caddr = make_addr(0x7f000001, 10050);
+    struct nc_addr saddr = make_addr(0x7f000001, 20050);
+    struct netchan_event ev;
+    struct netchan_chan *ch, *sch;
+    const char *msg = "hi";
+    char buf[64];
+    int rd;
+
+    TEST(small_profile_handshake_and_data);
+    netchan_sizing_default(&small);
+    small.pool_bufs = 4;
+    small.max_msg = 64;
+    small.max_chan = 1;
+
+    client = netchan_open_sized(0, &small);
+    server = netchan_open_sized(1, &small);
+    CHECK(client && server, "sized open failed");
+
+    establish(client, server, &caddr, &saddr);
+    CHECK(netchan_state(client) == NETCHAN_STATE_CONNECTED, "client not connected");
+
+    ch = netchan_chan_open(client, NETCHAN_RELIABLE, NETCHAN_DIR_SEND, "s");
+    CHECK(ch != NULL, "chan_open failed at the small profile");
+    pump_both(client, server, &caddr, &saddr);
+    while (netchan_poll(client, &ev)) {}
+    while (netchan_poll(server, &ev)) {}
+
+    CHECK(netchan_chan_write(ch, msg, strlen(msg)) == (int)strlen(msg),
+          "write failed");
+    pump_both(client, server, &caddr, &saddr);
+
+    sch = NULL;
+    while (netchan_poll(server, &ev))
+        if (ev.type == NETCHAN_EV_DATA && ev.ch)
+            sch = ev.ch;
+    CHECK(sch != NULL, "no data event at the small profile");
+    rd = netchan_chan_read(sch, buf, sizeof(buf));
+    CHECK(rd == (int)strlen(msg) && memcmp(buf, msg, rd) == 0, "data mismatch");
+
+    /* The one channel the profile allows is in use; a second must be refused
+     * rather than overrun the pool. */
+    CHECK(netchan_chan_open(client, NETCHAN_RELIABLE, NETCHAN_DIR_SEND, "t") == NULL,
+          "a second channel opened past max_chan=1");
+
+    netchan_close(client);
+    netchan_close(server);
+    PASS();
+}
+
 int
 main(void)
 {
@@ -1659,6 +1755,8 @@ main(void)
     test_redirect_preconditions();
     test_cookie_handshake();
     test_cookie_challenge_builder();
+    test_sizing_footprint();
+    test_small_profile_handshake_and_data();
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return tests_passed == tests_run ? 0 : 1;

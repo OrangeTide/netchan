@@ -131,6 +131,30 @@ void netchan_cfg_default(struct netchan_cfg *cfg);
 
 struct netchan_conn *netchan_open(int server);
 
+/** Per-connection sizing. A connection is one allocation whose footprint is set
+ * here at open time, so a shard can size for the players it chose to support
+ * rather than a compile-time maximum. A zero field takes the built-in default,
+ * so a caller sets only what it wants to change. */
+struct netchan_sizing {
+    int    pool_bufs;   /* message buffers in the pool */
+    size_t max_msg;     /* bytes per buffer, and the largest message buffered */
+    int    max_chan;    /* channels open at once */
+};
+
+/** Fill in the built-in defaults, the sizing netchan_open uses. */
+void netchan_sizing_default(struct netchan_sizing *s);
+
+/** Open a connection with an explicit sizing. Pass NULL for the defaults, which
+ * is exactly what netchan_open does. Returns NULL on a bad sizing or on an
+ * allocation failure. */
+struct netchan_conn *netchan_open_sized(int server,
+                                        const struct netchan_sizing *sizing);
+
+/** The bytes one connection of this sizing occupies: the single allocation
+ * netchan_open_sized makes. For sizing an arena of pooled connections, or for a
+ * footprint budget. Pass NULL for the default sizing. */
+size_t netchan_footprint(const struct netchan_sizing *sizing);
+
 /** Queue a DISCONNECT for the peer and enter CLOSING, without freeing.  Run one
  * netchan_send_next cycle afterward to transmit it, then netchan_close to free.
  * A graceful shutdown that saves the peer an idle timeout.

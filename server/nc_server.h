@@ -25,6 +25,11 @@ struct nc_server_cfg {
     int      max_peers;         /* capacity; connections are pooled to this */
     unsigned idle_timeout_ms;   /* applied to each admitted peer, 0 = default */
     unsigned cookie_rotate_ms;  /* cookie secret rotation interval, 0 = default */
+
+    /* Per-peer sizing for the pooled connections, so a shard that supports
+     * small-footprint clients pays for them rather than the compile-time
+     * maximum. A zero field takes the core default; see netchan_sizing. */
+    struct netchan_sizing sizing;
 };
 
 void nc_server_cfg_default(struct nc_server_cfg *cfg);

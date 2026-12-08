@@ -247,6 +247,7 @@ chal_enqueue(struct nc_server *srv, const struct nc_addr *to, uint32_t client_id
 void
 nc_server_cfg_default(struct nc_server_cfg *cfg)
 {
+    memset(cfg, 0, sizeof(*cfg));   /* zero sizing: each field takes the core default */
     cfg->max_peers = 64;
     cfg->idle_timeout_ms = 0;
     cfg->cookie_rotate_ms = DEFAULT_ROTATE_MS;
@@ -287,7 +288,7 @@ nc_server_create(const struct nc_server_cfg *cfg)
     }
 
     for (i = 0; i < cfg->max_peers; i++) {
-        srv->slots[i].conn = netchan_open(1);
+        srv->slots[i].conn = netchan_open_sized(1, &srv->cfg.sizing);
         if (!srv->slots[i].conn) {
             nc_server_destroy(srv);
             return NULL;

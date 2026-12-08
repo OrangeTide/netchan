@@ -42,6 +42,16 @@ design and the arc.
   rotation. The chat example is reworked onto it, replacing its hand-rolled
   demux and accept loop. A new fuzz target, `fuzz_server_admit`, drives the
   admission surface. No wire change for this layer.
+- Per-connection sizing. `netchan_open_sized` opens a connection with a
+  `netchan_sizing` (buffer count, buffer size, channels), and
+  `netchan_footprint` reports the bytes one such connection occupies, for
+  budgeting an arena. A zero field takes the built-in default, so
+  `netchan_open` is `netchan_open_sized` with the defaults and existing callers
+  are unchanged. `nc_server_cfg` carries a sizing so a shard's pooled
+  connections shrink with the profile: a small profile is about 17 KB against
+  the 216 KB default. Per-channel queue depths stay compile-time for now; the
+  knobs here are the buffer pool and the channel count, which hold essentially
+  all of the footprint. No wire change.
 
 ### Changed
 
@@ -49,6 +59,12 @@ design and the arc.
   length byte and an optional cookie, so a `0x02` peer and a `0x03` peer will
   not complete a handshake. This is the SemVer contract for the release that
   carries it.
+- A connection is now a single allocation whose per-connection pools (the
+  message-buffer store, the buffer-index stack, the channel pool) live in a
+  trailing block sized at open time instead of as fixed arrays inside
+  `struct netchan_conn`. The connection keeps its one-allocation,
+  no-heap-during-play property. ABI only; no wire change and no source change
+  for a caller that uses `netchan_open`.
 
 ## 0.12.0 - 2026-11-16
 

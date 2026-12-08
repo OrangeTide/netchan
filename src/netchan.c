@@ -333,15 +333,28 @@ struct netchan_conn {
     struct netchan_chan *channels[NC_MAX_CHANNELS];
     uint8_t next_chan_id;
 
-    /* channel pool: channels[] entries point into here, no per-open alloc */
-    struct netchan_chan chan_pool[NC_MAX_CHAN];
-    uint8_t chan_used[NC_MAX_CHAN];
+    /* Sizing captured at open, so a reset can rebuild the layout without the
+     * caller passing it again. The channel pool, the buffer-index stack, and
+     * the buffer store all live in one trailing block after this struct (see
+     * nc_compute_layout); the pointers below bind to it. This is what lets a
+     * shard size a connection for the players it chose to support rather than
+     * a compile-time maximum. */
+    int     pool_bufs;      /* message buffers in the pool */
+    size_t  max_msg;        /* bytes per buffer, and the max buffered message */
+    int     max_chan;       /* channel pool capacity */
 
-    /* message-buffer pool: fixed-size buffers borrowed by the slots above.
-     * pool_free is a stack of available indices. */
-    int     pool_free[NC_POOL_BUFS];
-    int     pool_free_top;
-    uint8_t pool_store[NC_POOL_BUFS * NC_MAX_MSG];
+    /* channel pool: channels[] entries point into chan_pool, no per-open alloc.
+     * chan_used[i] marks chan_pool[i] taken. Both point into the trailing block
+     * and hold max_chan entries. */
+    struct netchan_chan *chan_pool;
+    uint8_t *chan_used;
+
+    /* message-buffer pool: pool_bufs fixed-size buffers of max_msg bytes in
+     * pool_store, borrowed by the slots above. pool_free is a stack of the
+     * available indices. Both point into the trailing block. */
+    int     *pool_free;
+    int      pool_free_top;
+    uint8_t *pool_store;
 
     struct netchan_event events[NC_EVENT_QUEUE];
     int ev_head, ev_tail;
@@ -349,6 +362,58 @@ struct netchan_conn {
     uint8_t ctrl_buf[NC_CTRL_BUF_SIZE];
     size_t  ctrl_len;
 };
+
+/* Layout of the trailing block that follows struct netchan_conn in the same
+ * allocation. Computed once from the sizing, used both to size the allocation
+ * and to bind the pointers above. */
+struct nc_layout {
+    size_t chan_pool_off;
+    size_t pool_free_off;
+    size_t chan_used_off;
+    size_t pool_store_off;
+    size_t total;
+};
+
+#define NC_ALIGN_UP(v, a)  (((v) + ((a) - 1)) & ~((size_t)(a) - 1))
+
+static void
+nc_compute_layout(struct nc_layout *L, int max_chan, int pool_bufs,
+                  size_t max_msg)
+{
+    size_t off = sizeof(struct netchan_conn);
+
+    /* Regions in descending alignment so each starts aligned: the channel
+     * structs (pointers inside) first, then the int index stack, then the
+     * byte arrays. */
+    off = NC_ALIGN_UP(off, _Alignof(struct netchan_chan));
+    L->chan_pool_off = off;
+    off += (size_t)max_chan * sizeof(struct netchan_chan);
+
+    off = NC_ALIGN_UP(off, _Alignof(int));
+    L->pool_free_off = off;
+    off += (size_t)pool_bufs * sizeof(int);
+
+    L->chan_used_off = off;
+    off += (size_t)max_chan;
+
+    L->pool_store_off = off;
+    off += (size_t)pool_bufs * max_msg;
+
+    L->total = off;
+}
+
+static void
+conn_bind_pools(struct netchan_conn *c)
+{
+    struct nc_layout L;
+    uint8_t *base = (uint8_t *)c;
+
+    nc_compute_layout(&L, c->max_chan, c->pool_bufs, c->max_msg);
+    c->chan_pool  = (struct netchan_chan *)(void *)(base + L.chan_pool_off);
+    c->pool_free  = (int *)(void *)(base + L.pool_free_off);
+    c->chan_used  = base + L.chan_used_off;
+    c->pool_store = base + L.pool_store_off;
+}
 
 /****************************************************************
  * Message-buffer pool -- fixed buffers, borrowed at run time,
@@ -358,9 +423,9 @@ struct netchan_conn {
 static void
 pool_init(struct netchan_conn *c)
 {
-    for (int i = 0; i < NC_POOL_BUFS; i++)
+    for (int i = 0; i < c->pool_bufs; i++)
         c->pool_free[i] = i;
-    c->pool_free_top = NC_POOL_BUFS;
+    c->pool_free_top = c->pool_bufs;
 }
 
 static int
@@ -382,7 +447,7 @@ pool_put(struct netchan_conn *c, int idx)
 static uint8_t *
 pool_ptr(struct netchan_conn *c, int idx)
 {
-    return c->pool_store + (size_t)idx * NC_MAX_MSG;
+    return c->pool_store + (size_t)idx * c->max_msg;
 }
 
 /****************************************************************
@@ -583,7 +648,7 @@ chan_new(struct netchan_conn *c, uint8_t id, int type, int dir,
     struct netchan_chan *ch;
     int slot = -1;
 
-    for (int i = 0; i < NC_MAX_CHAN; i++) {
+    for (int i = 0; i < c->max_chan; i++) {
         if (!c->chan_used[i]) {
             slot = i;
             break;
@@ -641,7 +706,7 @@ chan_recv_enqueue(struct netchan_chan *ch, const uint8_t *data, size_t len)
 
     if (next == ch->rq_head)
         return NETCHAN_ERR;
-    if (len > NC_MAX_MSG)
+    if (len > ch->conn->max_msg)
         return NETCHAN_ERR_TOOBIG;
     b = pool_get(ch->conn);
     if (b == NC_NOBUF)
@@ -1016,7 +1081,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
             if (!f) f = frag_alloc(ch, seq, frag_total);
             if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
                 size_t off = (size_t)frag_idx * max_frag_payload(c);
-                if (off + data_len <= NC_MAX_MSG) {
+                if (off + data_len <= c->max_msg) {
                     memcpy(pool_ptr(c, f->buf) + off, payload, data_len);
                     f->offsets[frag_idx] = data_len;
                     f->bitmask |= (1u << frag_idx);
@@ -1054,7 +1119,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
             int16_t diff = (int16_t)(seq - ch->recv_seq);
             if (diff > 0 && diff < NC_REORDER_SLOTS) {
                 int slot = seq % NC_REORDER_SLOTS;
-                if (!ch->reorder[slot].valid && data_len <= NC_MAX_MSG) {
+                if (!ch->reorder[slot].valid && data_len <= c->max_msg) {
                     int b = pool_get(c);
                     if (b != NC_NOBUF) {
                         memcpy(pool_ptr(c, b), payload, data_len);
@@ -1072,7 +1137,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
         if (!f) f = frag_alloc(ch, seq, frag_total);
         if (f && frag_idx < f->total && !(f->bitmask & (1u << frag_idx))) {
             size_t off = (size_t)frag_idx * max_frag_payload(c);
-            if (off + data_len <= NC_MAX_MSG) {
+            if (off + data_len <= c->max_msg) {
                 memcpy(pool_ptr(c, f->buf) + off, payload, data_len);
                 f->offsets[frag_idx] = data_len;
                 f->bitmask |= (1u << frag_idx);
@@ -1097,7 +1162,7 @@ process_data(struct netchan_conn *c, const uint8_t *p, size_t len)
                         int16_t diff = (int16_t)(seq - ch->recv_seq);
                         if (diff > 0 && diff < NC_REORDER_SLOTS) {
                             int slot = seq % NC_REORDER_SLOTS;
-                            if (!ch->reorder[slot].valid && pos <= NC_MAX_MSG) {
+                            if (!ch->reorder[slot].valid && pos <= c->max_msg) {
                                 int b = pool_get(c);
                                 if (b != NC_NOBUF) {
                                     memcpy(pool_ptr(c, b), base, pos);
@@ -1309,36 +1374,96 @@ netchan_cfg_default(struct netchan_cfg *cfg)
  * Public API -- Connection lifecycle
  ****************************************************************/
 
-/* Initialise a connection in place, for both a fresh allocation and a reset of
- * a pooled one. Everything a connection owns is inside this block (the channel
- * pool, the buffer pool, every queue), so a memset clears it with nothing to
- * free, which is what lets nc_server recycle a slot without touching the heap. */
-static void
-conn_init(struct netchan_conn *c, int server)
+void
+netchan_sizing_default(struct netchan_sizing *s)
 {
-    memset(c, 0, sizeof(*c));
+    if (!s) return;
+    s->pool_bufs = NC_POOL_BUFS;
+    s->max_msg   = NC_MAX_MSG;
+    s->max_chan  = NC_MAX_CHAN;
+}
+
+/* Fold a caller's sizing onto the defaults: a zero field means "keep the
+ * default", so a caller sets only what it wants to change. */
+static void
+sizing_resolve(struct netchan_sizing *out, const struct netchan_sizing *in)
+{
+    netchan_sizing_default(out);
+    if (in) {
+        if (in->pool_bufs > 0) out->pool_bufs = in->pool_bufs;
+        if (in->max_msg   > 0) out->max_msg   = in->max_msg;
+        if (in->max_chan  > 0) out->max_chan  = in->max_chan;
+    }
+}
+
+/* Initialise a connection in place, for both a fresh allocation and a reset of
+ * a pooled one. Everything a connection owns is in the one allocation (this
+ * struct and the trailing pool block), so a memset over the whole thing clears
+ * it with nothing to free, which is what lets nc_server recycle a slot without
+ * touching the heap. The sizing must already match the allocation. */
+static void
+conn_init(struct netchan_conn *c, int server, int pool_bufs, size_t max_msg,
+          int max_chan)
+{
+    struct nc_layout L;
+
+    nc_compute_layout(&L, max_chan, pool_bufs, max_msg);
+    memset(c, 0, L.total);          /* clears the struct and the trailing block */
     c->server = server;
     c->state = NETCHAN_STATE_NEW;
     c->next_chan_id = server ? 1 : 0;
     c->rtt_ms = 100;
+    c->pool_bufs = pool_bufs;
+    c->max_msg = max_msg;
+    c->max_chan = max_chan;
+    conn_bind_pools(c);
     pool_init(c);
     netchan_cfg_default(&c->cfg);
 }
 
 struct netchan_conn *
+netchan_open_sized(int server, const struct netchan_sizing *sizing)
+{
+    struct netchan_sizing s;
+    struct nc_layout L;
+    struct netchan_conn *c;
+
+    sizing_resolve(&s, sizing);
+    if (s.pool_bufs <= 0 || s.max_chan <= 0 || s.max_msg == 0)
+        return NULL;
+    nc_compute_layout(&L, s.max_chan, s.pool_bufs, s.max_msg);
+    c = malloc(L.total);            /* conn_init memsets the whole block */
+    if (!c) return NULL;
+    conn_init(c, server, s.pool_bufs, s.max_msg, s.max_chan);
+    return c;
+}
+
+struct netchan_conn *
 netchan_open(int server)
 {
-    struct netchan_conn *c = calloc(1, sizeof(*c));
-    if (!c) return NULL;
-    conn_init(c, server);
-    return c;
+    return netchan_open_sized(server, NULL);
+}
+
+size_t
+netchan_footprint(const struct netchan_sizing *sizing)
+{
+    struct netchan_sizing s;
+    struct nc_layout L;
+
+    sizing_resolve(&s, sizing);
+    if (s.pool_bufs <= 0 || s.max_chan <= 0 || s.max_msg == 0)
+        return 0;
+    nc_compute_layout(&L, s.max_chan, s.pool_bufs, s.max_msg);
+    return L.total;
 }
 
 void
 netchan_reset(struct netchan_conn *c, int server)
 {
+    /* The sizing is read back off the connection, so the trailing block the
+     * caller already allocated is reused unchanged. */
     if (c)
-        conn_init(c, server);
+        conn_init(c, server, c->pool_bufs, c->max_msg, c->max_chan);
 }
 
 void
@@ -1965,7 +2090,7 @@ netchan_chan_write(struct netchan_chan *ch, const void *data, size_t len)
     if (!ch || ch->role != 0) return NETCHAN_ERR;
     if (ch->state == 3) return NETCHAN_ERR_CLOSED;
     if (len == 0) return 0;
-    if (len > NC_MAX_MSG) return NETCHAN_ERR_TOOBIG;
+    if (len > ch->conn->max_msg) return NETCHAN_ERR_TOOBIG;
 
     /* flow control: check window */
     if (ch->type == NETCHAN_RELIABLE && ch->state == 1) {
