@@ -223,24 +223,27 @@ var
   buf: array[0..127] of Byte;
   skip: ShortString;
   b: TEverything;
-  pos: LongInt;
+  c: TMsCursor;
+  n: LongInt;
 begin
   Label52('a reader skips a field it does not know');
   skip := 'skip';
-  pos := 2;
-  pos := MsWriteTagU32(@buf[0], pos, SizeOf(buf), 5, $cafef00d);     { u32v }
-  pos := MsWriteTagU8(@buf[0], pos, SizeOf(buf), 15, $11);           { unknown 8 }
-  pos := MsWriteTagU16(@buf[0], pos, SizeOf(buf), 16, $2222);        { unknown 16 }
-  pos := MsWriteTagU32(@buf[0], pos, SizeOf(buf), 17, $33333333);    { unknown 32 }
-  pos := MsWriteTagU64(@buf[0], pos, SizeOf(buf), 18, QWord($44));   { unknown 64 }
-  pos := MsWriteTagBytes(@buf[0], pos, SizeOf(buf), 19, @skip[1], 4);{ unknown bytes }
-  pos := MsWriteTagU8(@buf[0], pos, SizeOf(buf), 1, $77);            { u8v }
-  if not Check(pos > 0, 'hand-build overran') then exit;
+  { Hand-build an Everything that also carries field numbers the record has
+    no member for, one per wire type, as a newer writer would. The decoder
+    must step over each and still recover the fields it does know. }
+  MsInit(c, @buf[0], SizeOf(buf));
+  MsBeginMessage(c);
+  MsPutTagU32(c, 5, $cafef00d);      { u32v }
+  MsPutTagU8(c, 15, $11);            { unknown 8 }
+  MsPutTagU16(c, 16, $2222);         { unknown 16 }
+  MsPutTagU32(c, 17, $33333333);     { unknown 32 }
+  MsPutTagU64(c, 18, QWord($44));    { unknown 64 }
+  MsPutTagBytes(c, 19, @skip[1], 4); { unknown bytes }
+  MsPutTagU8(c, 1, $77);             { u8v }
+  n := MsEndMessage(c);
+  if not Check(n > 0, 'hand-build overran') then exit;
 
-  buf[0] := Byte((pos - 2) and $ff);
-  buf[1] := Byte(((pos - 2) shr 8) and $ff);
-
-  if not Check(EverythingDecode(b, @buf[0], pos) = pos, 'decode failed on skips') then exit;
+  if not Check(EverythingDecode(b, @buf[0], n) = n, 'decode failed on skips') then exit;
   if not Check(b.u32v = $cafef00d, 'known u32 field lost across skips') then exit;
   if not Check(b.u8v = $77, 'known u8 field after the skips was lost') then exit;
   Pass;

@@ -63,16 +63,16 @@ function pascal_type(ty) {
     return ""
 }
 
-# One "pos := MsWrite...; if pos < 0 then exit(MS_ERR);" pair, indented by ind.
+# One cursor put for a field, indented by ind. The cursor's sticky Err means
+# no per-field check: the caller tests it once through MsEndMessage.
 function emit_write(ty, tag, name, ind) {
     if (is_bytes(ty))
-        printf "%spos := MsWriteTagBytes(buf, pos, len, %d, msg.%s, msg.%s_len);\n", \
+        printf "%sMsPutTagBytes(c, %d, msg.%s, msg.%s_len);\n", \
             ind, tag, name, name > o
     else
-        printf "%spos := MsWriteTag%s(buf, pos, len, %d, msg.%s);\n", \
+        printf "%sMsPutTag%s(c, %d, msg.%s);\n", \
             ind, toupper(substr(rw_suffix(ty), 1, 1)) substr(rw_suffix(ty), 2), \
             tag, name > o
-    printf "%sif pos < 0 then exit(MS_ERR);\n", ind > o
 }
 
 END {
@@ -149,7 +149,8 @@ END {
 
         # encode
         printf "function %sEncode(const msg: %s; buf: PByte; len: LongInt): LongInt;\n", pfx, tn > o
-        printf "var\n  pos: LongInt;\nbegin\n  pos := 2;\n" > o
+        printf "var\n  c: TMsCursor;\nbegin\n" > o
+        printf "  MsInit(c, buf, len);\n  MsBeginMessage(c);\n" > o
         for (j = 1; j <= mrf[i]; j++)
             emit_write(rf_type[i, j], rf_tag[i, j], rf_name[i, j], "  ")
         if (mcase[i]) {
@@ -163,37 +164,32 @@ END {
             }
             printf "  end;\n" > o
         }
-        printf "  buf[0] := Byte((pos - 2) and $ff);\n" > o
-        printf "  buf[1] := Byte(((pos - 2) shr 8) and $ff);\n" > o
-        printf "  Result := pos;\nend;\n\n" > o
+        printf "  Result := MsEndMessage(c);\nend;\n\n" > o
 
         # decode
         printf "function %sDecode(out msg: %s; buf: PByte; len: LongInt): LongInt;\n", pfx, tn > o
-        printf "var\n  bufEnd, pos: LongInt;\n  tag: Byte;\nbegin\n" > o
-        printf "  pos := 2;\n" > o
-        printf "  if len < 2 then exit(MS_ERR);\n" > o
-        printf "  bufEnd := LongInt(Word(buf[0]) or (Word(buf[1]) shl 8)) + 2;\n" > o
-        printf "  if bufEnd > len then exit(MS_ERR);\n" > o
+        printf "var\n  c: TMsCursor;\n  tag: Byte;\nbegin\n" > o
+        printf "  MsInit(c, buf, len);\n" > o
+        printf "  if not MsOpenMessage(c) then exit(MS_ERR);\n" > o
         printf "  FillChar(msg, SizeOf(msg), 0);\n" > o
-        printf "  while pos < bufEnd do begin\n" > o
-        printf "    tag := buf[pos];\n    Inc(pos);\n" > o
+        printf "  while MsMore(c) do begin\n" > o
+        printf "    tag := MsNextTag(c);\n" > o
         printf "    case (tag shr 3) of\n" > o
         for (j = 1; j <= maf[i]; j++) {
             if (is_bytes(af_type[i, j]))
-                printf "    %d: pos := MsReadBytes(buf, pos, bufEnd, msg.%s, 65535, msg.%s_len);\n", \
+                printf "    %d: MsGetBytes(c, msg.%s, 65535, msg.%s_len);\n", \
                     af_tag[i, j], af_name[i, j], af_name[i, j] > o
             else
-                printf "    %d: pos := MsRead%s(buf, pos, bufEnd, msg.%s);\n", \
-                    af_tag[i, j], \
-                    toupper(substr(rw_suffix(af_type[i, j]), 1, 1)) substr(rw_suffix(af_type[i, j]), 2), \
-                    af_name[i, j] > o
+                printf "    %d: msg.%s := MsGet%s(c);\n", \
+                    af_tag[i, j], af_name[i, j], \
+                    toupper(substr(rw_suffix(af_type[i, j]), 1, 1)) substr(rw_suffix(af_type[i, j]), 2) > o
         }
         printf "    else\n" > o
-        printf "      pos := MsSkip(buf, pos, bufEnd, tag and 7);\n" > o
+        printf "      MsSkipWire(c, tag and 7);\n" > o
         printf "    end;\n" > o
-        printf "    if pos < 0 then exit(MS_ERR);\n" > o
         printf "  end;\n" > o
-        printf "  Result := bufEnd;\nend;\n\n" > o
+        printf "  if c.Err then exit(MS_ERR);\n" > o
+        printf "  Result := c.Pos;\nend;\n\n" > o
     }
 
     # ---- dispatch codecs ----

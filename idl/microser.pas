@@ -15,12 +15,16 @@
     wire 3   8 bytes     uint64, int64, little-endian
     wire 4   uint16le length, then that many bytes    bytes, string
 
-  Field numbers run from 1 to 31. Every function takes an explicit buffer and
-  length and returns the new position, or MS_ERR when the buffer is too small.
-  Nothing here allocates, and a decoded bytes or string field points into the
-  caller's buffer rather than a copy of it, so it stays valid only as long as
-  that buffer. Buffers are PByte so the generated units can address them the
-  way the C header does, byte by byte. }
+  Field numbers run from 1 to 31. A whole message sits behind a two-byte
+  little-endian length prefix.
+
+  Everything works through a TMsCursor: a buffer, its capacity, a position,
+  and a sticky error flag. Once a write would overflow or a read would run
+  past the end, Err stays set and every later call is a cheap no-op, so a
+  caller writes or reads a whole message and checks Err once at the end rather
+  than after every field. Nothing here allocates, and a decoded bytes or
+  string field points into the cursor's buffer rather than a copy of it, so it
+  stays valid only as long as that buffer. }
 
 {$mode objfpc}{$H+}
 {$pointermath on}
@@ -30,7 +34,7 @@ unit microser;
 interface
 
 const
-  { No MS_OK: every call returns a buffer position, and 0 is a valid one. The
+  { No MS_OK: a codec returns a buffer position, and 0 is a valid one. The
     failure value is the only one that needs a name. Mirrors microser.h, whose
     constants this unit keeps spelled the same so the two read as one format. }
   MS_ERR = -1;
@@ -41,214 +45,333 @@ const
   MS_WIRE_64    = 3;
   MS_WIRE_BYTES = 4;
 
-{ ---- Writing: each returns the new position, or MS_ERR on overrun ---- }
+type
+  { Buf, Cap, Pos and Err are public: generated code reserves the length
+    prefix through MsBeginMessage/MsEndMessage and reads Pos back as the
+    encoded length, and Err is the one thing a caller checks at the end. }
+  TMsCursor = record
+    Buf: PByte;      { base of the buffer                    }
+    Cap: LongInt;    { bytes available from the base          }
+    Pos: LongInt;    { next byte to read or write             }
+    Err: Boolean;    { sticky: set on overflow or underrun    }
+  end;
 
-function MsWriteTagU8(buf: PByte; pos, len: LongInt; field, val: Byte): LongInt;
-function MsWriteTagI8(buf: PByte; pos, len: LongInt; field: Byte; val: ShortInt): LongInt;
-function MsWriteTagU16(buf: PByte; pos, len: LongInt; field: Byte; val: Word): LongInt;
-function MsWriteTagI16(buf: PByte; pos, len: LongInt; field: Byte; val: SmallInt): LongInt;
-function MsWriteTagU32(buf: PByte; pos, len: LongInt; field: Byte; val: LongWord): LongInt;
-function MsWriteTagI32(buf: PByte; pos, len: LongInt; field: Byte; val: LongInt): LongInt;
-function MsWriteTagU64(buf: PByte; pos, len: LongInt; field: Byte; val: QWord): LongInt;
-function MsWriteTagI64(buf: PByte; pos, len: LongInt; field: Byte; val: Int64): LongInt;
-function MsWriteTagBytes(buf: PByte; pos, len: LongInt; field: Byte; data: PByte; dlen: Word): LongInt;
+procedure MsInit(out c: TMsCursor; buf: PByte; cap: LongInt);
 
-{ ---- Reading: each returns the new position, or MS_ERR past end ---- }
+{ ---- Encode framing ---- }
 
-function MsReadU8(buf: PByte; pos, bufEnd: LongInt; out val: Byte): LongInt;
-function MsReadI8(buf: PByte; pos, bufEnd: LongInt; out val: ShortInt): LongInt;
-function MsReadU16(buf: PByte; pos, bufEnd: LongInt; out val: Word): LongInt;
-function MsReadI16(buf: PByte; pos, bufEnd: LongInt; out val: SmallInt): LongInt;
-function MsReadU32(buf: PByte; pos, bufEnd: LongInt; out val: LongWord): LongInt;
-function MsReadI32(buf: PByte; pos, bufEnd: LongInt; out val: LongInt): LongInt;
-function MsReadU64(buf: PByte; pos, bufEnd: LongInt; out val: QWord): LongInt;
-function MsReadI64(buf: PByte; pos, bufEnd: LongInt; out val: Int64): LongInt;
+{ Reserve the two-byte length prefix at the front of the message. }
+procedure MsBeginMessage(var c: TMsCursor);
+{ Backfill the length prefix and return the encoded length, or MS_ERR if any
+  write along the way overflowed. }
+function MsEndMessage(var c: TMsCursor): LongInt;
 
-{ The data pointer is into buf rather than a copy, so it lives exactly as long
-  as buf does. Fails if the field runs past end or is longer than dmax. }
-function MsReadBytes(buf: PByte; pos, bufEnd: LongInt; out data: PByte; dmax: Word; out outLen: Word): LongInt;
+{ ---- Encode fields ---- }
 
-{ Step over a field this reader does not know about. The wire type in the tag
-  says how big the value is even when the field number means nothing here. }
-function MsSkip(buf: PByte; pos, bufEnd: LongInt; wire: Byte): LongInt;
+procedure MsPutTagU8(var c: TMsCursor; field, val: Byte);
+procedure MsPutTagI8(var c: TMsCursor; field: Byte; val: ShortInt);
+procedure MsPutTagU16(var c: TMsCursor; field: Byte; val: Word);
+procedure MsPutTagI16(var c: TMsCursor; field: Byte; val: SmallInt);
+procedure MsPutTagU32(var c: TMsCursor; field: Byte; val: LongWord);
+procedure MsPutTagI32(var c: TMsCursor; field: Byte; val: LongInt);
+procedure MsPutTagU64(var c: TMsCursor; field: Byte; val: QWord);
+procedure MsPutTagI64(var c: TMsCursor; field: Byte; val: Int64);
+procedure MsPutTagBytes(var c: TMsCursor; field: Byte; data: PByte; dlen: Word);
+
+{ ---- Decode framing ---- }
+
+{ Read the length prefix and bound the cursor to the message body. Returns
+  False and sets Err if the frame is too short or claims a body past the end. }
+function MsOpenMessage(var c: TMsCursor): Boolean;
+{ True while the body has another field and no error has occurred. }
+function MsMore(var c: TMsCursor): Boolean;
+{ Read the next tag byte. }
+function MsNextTag(var c: TMsCursor): Byte;
+
+{ ---- Decode fields ---- }
+
+function MsGetU8(var c: TMsCursor): Byte;
+function MsGetI8(var c: TMsCursor): ShortInt;
+function MsGetU16(var c: TMsCursor): Word;
+function MsGetI16(var c: TMsCursor): SmallInt;
+function MsGetU32(var c: TMsCursor): LongWord;
+function MsGetI32(var c: TMsCursor): LongInt;
+function MsGetU64(var c: TMsCursor): QWord;
+function MsGetI64(var c: TMsCursor): Int64;
+
+{ The data pointer is into the cursor's buffer rather than a copy, so it lives
+  exactly as long as that buffer does. Sets Err if the field runs past the end
+  or is longer than dmax. }
+procedure MsGetBytes(var c: TMsCursor; out data: PByte; dmax: Word; out len: Word);
+
+{ Step over a field this reader has no field number for. The wire type says
+  how big the value is even when the number means nothing here. }
+procedure MsSkipWire(var c: TMsCursor; wire: Byte);
 
 implementation
 
-function MsWriteTagU8(buf: PByte; pos, len: LongInt; field, val: Byte): LongInt;
+procedure MsInit(out c: TMsCursor; buf: PByte; cap: LongInt);
 begin
-  if pos + 2 > len then exit(MS_ERR);
-  buf[pos] := (field shl 3) or MS_WIRE_8;
-  buf[pos + 1] := val;
-  Result := pos + 2;
+  c.Buf := buf;
+  c.Cap := cap;
+  c.Pos := 0;
+  c.Err := False;
 end;
 
-function MsWriteTagI8(buf: PByte; pos, len: LongInt; field: Byte; val: ShortInt): LongInt;
+{ ---- Encode framing ---- }
+
+procedure MsBeginMessage(var c: TMsCursor);
 begin
-  Result := MsWriteTagU8(buf, pos, len, field, Byte(val));
+  if c.Err then exit;
+  if c.Cap < 2 then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Pos := 2;
 end;
 
-function MsWriteTagU16(buf: PByte; pos, len: LongInt; field: Byte; val: Word): LongInt;
+function MsEndMessage(var c: TMsCursor): LongInt;
+var
+  body: LongInt;
 begin
-  if pos + 3 > len then exit(MS_ERR);
-  buf[pos] := (field shl 3) or MS_WIRE_16;
-  buf[pos + 1] := Byte(val and $ff);
-  buf[pos + 2] := Byte((val shr 8) and $ff);
-  Result := pos + 3;
+  if c.Err or (c.Cap < 2) then exit(MS_ERR);
+  body := c.Pos - 2;
+  c.Buf[0] := Byte(body and $ff);
+  c.Buf[1] := Byte((body shr 8) and $ff);
+  Result := c.Pos;
 end;
 
-function MsWriteTagI16(buf: PByte; pos, len: LongInt; field: Byte; val: SmallInt): LongInt;
+{ ---- Encode fields ---- }
+
+procedure MsPutTagU8(var c: TMsCursor; field, val: Byte);
 begin
-  Result := MsWriteTagU16(buf, pos, len, field, Word(val));
+  if c.Err then exit;
+  if c.Pos + 2 > c.Cap then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Buf[c.Pos] := (field shl 3) or MS_WIRE_8;
+  c.Buf[c.Pos + 1] := val;
+  Inc(c.Pos, 2);
 end;
 
-function MsWriteTagU32(buf: PByte; pos, len: LongInt; field: Byte; val: LongWord): LongInt;
+procedure MsPutTagI8(var c: TMsCursor; field: Byte; val: ShortInt);
 begin
-  if pos + 5 > len then exit(MS_ERR);
-  buf[pos] := (field shl 3) or MS_WIRE_32;
-  buf[pos + 1] := Byte(val and $ff);
-  buf[pos + 2] := Byte((val shr 8) and $ff);
-  buf[pos + 3] := Byte((val shr 16) and $ff);
-  buf[pos + 4] := Byte((val shr 24) and $ff);
-  Result := pos + 5;
+  MsPutTagU8(c, field, Byte(val));
 end;
 
-function MsWriteTagI32(buf: PByte; pos, len: LongInt; field: Byte; val: LongInt): LongInt;
+procedure MsPutTagU16(var c: TMsCursor; field: Byte; val: Word);
 begin
-  Result := MsWriteTagU32(buf, pos, len, field, LongWord(val));
+  if c.Err then exit;
+  if c.Pos + 3 > c.Cap then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Buf[c.Pos] := (field shl 3) or MS_WIRE_16;
+  c.Buf[c.Pos + 1] := Byte(val and $ff);
+  c.Buf[c.Pos + 2] := Byte((val shr 8) and $ff);
+  Inc(c.Pos, 3);
 end;
 
-function MsWriteTagU64(buf: PByte; pos, len: LongInt; field: Byte; val: QWord): LongInt;
+procedure MsPutTagI16(var c: TMsCursor; field: Byte; val: SmallInt);
+begin
+  MsPutTagU16(c, field, Word(val));
+end;
+
+procedure MsPutTagU32(var c: TMsCursor; field: Byte; val: LongWord);
+begin
+  if c.Err then exit;
+  if c.Pos + 5 > c.Cap then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Buf[c.Pos] := (field shl 3) or MS_WIRE_32;
+  c.Buf[c.Pos + 1] := Byte(val and $ff);
+  c.Buf[c.Pos + 2] := Byte((val shr 8) and $ff);
+  c.Buf[c.Pos + 3] := Byte((val shr 16) and $ff);
+  c.Buf[c.Pos + 4] := Byte((val shr 24) and $ff);
+  Inc(c.Pos, 5);
+end;
+
+procedure MsPutTagI32(var c: TMsCursor; field: Byte; val: LongInt);
+begin
+  MsPutTagU32(c, field, LongWord(val));
+end;
+
+procedure MsPutTagU64(var c: TMsCursor; field: Byte; val: QWord);
 var
   i: LongInt;
 begin
-  if pos + 9 > len then exit(MS_ERR);
-  buf[pos] := (field shl 3) or MS_WIRE_64;
+  if c.Err then exit;
+  if c.Pos + 9 > c.Cap then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Buf[c.Pos] := (field shl 3) or MS_WIRE_64;
   for i := 0 to 7 do
-    buf[pos + 1 + i] := Byte((val shr (i * 8)) and $ff);
-  Result := pos + 9;
+    c.Buf[c.Pos + 1 + i] := Byte((val shr (i * 8)) and $ff);
+  Inc(c.Pos, 9);
 end;
 
-function MsWriteTagI64(buf: PByte; pos, len: LongInt; field: Byte; val: Int64): LongInt;
+procedure MsPutTagI64(var c: TMsCursor; field: Byte; val: Int64);
 begin
-  Result := MsWriteTagU64(buf, pos, len, field, QWord(val));
+  MsPutTagU64(c, field, QWord(val));
 end;
 
-function MsWriteTagBytes(buf: PByte; pos, len: LongInt; field: Byte; data: PByte; dlen: Word): LongInt;
+procedure MsPutTagBytes(var c: TMsCursor; field: Byte; data: PByte; dlen: Word);
 begin
-  if pos + 3 + dlen > len then exit(MS_ERR);
-  buf[pos] := (field shl 3) or MS_WIRE_BYTES;
-  buf[pos + 1] := Byte(dlen and $ff);
-  buf[pos + 2] := Byte((dlen shr 8) and $ff);
+  if c.Err then exit;
+  if c.Pos + 3 + dlen > c.Cap then begin
+    c.Err := True;
+    exit;
+  end;
+  c.Buf[c.Pos] := (field shl 3) or MS_WIRE_BYTES;
+  c.Buf[c.Pos + 1] := Byte(dlen and $ff);
+  c.Buf[c.Pos + 2] := Byte((dlen shr 8) and $ff);
   if dlen > 0 then
-    Move(data^, (buf + pos + 3)^, dlen);
-  Result := pos + 3 + dlen;
+    Move(data^, (c.Buf + c.Pos + 3)^, dlen);
+  Inc(c.Pos, 3 + dlen);
 end;
 
-function MsReadU8(buf: PByte; pos, bufEnd: LongInt; out val: Byte): LongInt;
-begin
-  if pos + 1 > bufEnd then exit(MS_ERR);
-  val := buf[pos];
-  Result := pos + 1;
-end;
+{ ---- Decode framing ---- }
 
-function MsReadI8(buf: PByte; pos, bufEnd: LongInt; out val: ShortInt): LongInt;
+function MsOpenMessage(var c: TMsCursor): Boolean;
 var
-  tmp: Byte;
+  bodyEnd: LongInt;
 begin
-  Result := MsReadU8(buf, pos, bufEnd, tmp);
-  if Result >= 0 then
-    val := ShortInt(tmp);
+  if c.Err then exit(False);
+  if c.Cap < 2 then begin
+    c.Err := True;
+    exit(False);
+  end;
+  bodyEnd := LongInt(Word(c.Buf[0]) or (Word(c.Buf[1]) shl 8)) + 2;
+  if bodyEnd > c.Cap then begin
+    c.Err := True;
+    exit(False);
+  end;
+  c.Cap := bodyEnd;   { bound every read to the message body }
+  c.Pos := 2;
+  Result := True;
 end;
 
-function MsReadU16(buf: PByte; pos, bufEnd: LongInt; out val: Word): LongInt;
+function MsMore(var c: TMsCursor): Boolean;
 begin
-  if pos + 2 > bufEnd then exit(MS_ERR);
-  val := Word(buf[pos]) or (Word(buf[pos + 1]) shl 8);
-  Result := pos + 2;
+  Result := (not c.Err) and (c.Pos < c.Cap);
 end;
 
-function MsReadI16(buf: PByte; pos, bufEnd: LongInt; out val: SmallInt): LongInt;
+function MsNextTag(var c: TMsCursor): Byte;
+begin
+  Result := MsGetU8(c);
+end;
+
+{ ---- Decode fields ---- }
+
+function MsGetU8(var c: TMsCursor): Byte;
+begin
+  if c.Err or (c.Pos + 1 > c.Cap) then begin
+    c.Err := True;
+    exit(0);
+  end;
+  Result := c.Buf[c.Pos];
+  Inc(c.Pos);
+end;
+
+function MsGetI8(var c: TMsCursor): ShortInt;
+begin
+  Result := ShortInt(MsGetU8(c));
+end;
+
+function MsGetU16(var c: TMsCursor): Word;
 var
-  tmp: Word;
+  lo, hi: Byte;
 begin
-  Result := MsReadU16(buf, pos, bufEnd, tmp);
-  if Result >= 0 then
-    val := SmallInt(tmp);
+  lo := MsGetU8(c);
+  hi := MsGetU8(c);
+  Result := Word(lo) or (Word(hi) shl 8);
 end;
 
-function MsReadU32(buf: PByte; pos, bufEnd: LongInt; out val: LongWord): LongInt;
+function MsGetI16(var c: TMsCursor): SmallInt;
 begin
-  if pos + 4 > bufEnd then exit(MS_ERR);
-  val := LongWord(buf[pos])
-      or (LongWord(buf[pos + 1]) shl 8)
-      or (LongWord(buf[pos + 2]) shl 16)
-      or (LongWord(buf[pos + 3]) shl 24);
-  Result := pos + 4;
+  Result := SmallInt(MsGetU16(c));
 end;
 
-function MsReadI32(buf: PByte; pos, bufEnd: LongInt; out val: LongInt): LongInt;
+function MsGetU32(var c: TMsCursor): LongWord;
 var
-  tmp: LongWord;
+  lo, hi: Word;
 begin
-  Result := MsReadU32(buf, pos, bufEnd, tmp);
-  if Result >= 0 then
-    val := LongInt(tmp);
+  lo := MsGetU16(c);
+  hi := MsGetU16(c);
+  Result := LongWord(lo) or (LongWord(hi) shl 16);
 end;
 
-function MsReadU64(buf: PByte; pos, bufEnd: LongInt; out val: QWord): LongInt;
+function MsGetI32(var c: TMsCursor): LongInt;
+begin
+  Result := LongInt(MsGetU32(c));
+end;
+
+function MsGetU64(var c: TMsCursor): QWord;
 var
-  v: QWord;
-  i: LongInt;
+  lo, hi: LongWord;
 begin
-  if pos + 8 > bufEnd then exit(MS_ERR);
-  v := 0;
-  for i := 0 to 7 do
-    v := v or (QWord(buf[pos + i]) shl (i * 8));
-  val := v;
-  Result := pos + 8;
+  lo := MsGetU32(c);
+  hi := MsGetU32(c);
+  Result := QWord(lo) or (QWord(hi) shl 32);
 end;
 
-function MsReadI64(buf: PByte; pos, bufEnd: LongInt; out val: Int64): LongInt;
-var
-  tmp: QWord;
+function MsGetI64(var c: TMsCursor): Int64;
 begin
-  Result := MsReadU64(buf, pos, bufEnd, tmp);
-  if Result >= 0 then
-    val := Int64(tmp);
+  Result := Int64(MsGetU64(c));
 end;
 
-function MsReadBytes(buf: PByte; pos, bufEnd: LongInt; out data: PByte; dmax: Word; out outLen: Word): LongInt;
+procedure MsGetBytes(var c: TMsCursor; out data: PByte; dmax: Word; out len: Word);
 var
   dlen: Word;
 begin
-  if pos + 2 > bufEnd then exit(MS_ERR);
-  dlen := Word(buf[pos]) or (Word(buf[pos + 1]) shl 8);
-  pos := pos + 2;
-  if (pos + dlen > bufEnd) or (dlen > dmax) then exit(MS_ERR);
-  data := buf + pos;
-  outLen := dlen;
-  Result := pos + dlen;
+  data := nil;
+  len := 0;
+  if c.Err or (c.Pos + 2 > c.Cap) then begin
+    c.Err := True;
+    exit;
+  end;
+  dlen := Word(c.Buf[c.Pos]) or (Word(c.Buf[c.Pos + 1]) shl 8);
+  Inc(c.Pos, 2);
+  if (c.Pos + dlen > c.Cap) or (dlen > dmax) then begin
+    c.Err := True;
+    exit;
+  end;
+  data := c.Buf + c.Pos;
+  len := dlen;
+  Inc(c.Pos, dlen);
 end;
 
-function MsSkip(buf: PByte; pos, bufEnd: LongInt; wire: Byte): LongInt;
+procedure MsSkipWire(var c: TMsCursor; wire: Byte);
 const
   sizes: array[0..3] of LongInt = (1, 2, 4, 8);
 var
   blen: Word;
 begin
+  if c.Err then exit;
   if wire <= MS_WIRE_64 then begin
-    pos := pos + sizes[wire];
-    if pos <= bufEnd then Result := pos else Result := MS_ERR;
+    if c.Pos + sizes[wire] > c.Cap then
+      c.Err := True
+    else
+      Inc(c.Pos, sizes[wire]);
     exit;
   end;
   if wire = MS_WIRE_BYTES then begin
-    if pos + 2 > bufEnd then exit(MS_ERR);
-    blen := Word(buf[pos]) or (Word(buf[pos + 1]) shl 8);
-    pos := pos + 2 + blen;
-    if pos <= bufEnd then Result := pos else Result := MS_ERR;
+    if c.Pos + 2 > c.Cap then begin
+      c.Err := True;
+      exit;
+    end;
+    blen := Word(c.Buf[c.Pos]) or (Word(c.Buf[c.Pos + 1]) shl 8);
+    Inc(c.Pos, 2);
+    if c.Pos + blen > c.Cap then
+      c.Err := True
+    else
+      Inc(c.Pos, blen);
     exit;
   end;
-  Result := MS_ERR;
+  c.Err := True;   { wire types 5 to 7 are not defined }
 end;
 
 end.
