@@ -244,7 +244,7 @@ pump_ws_in(struct client *c, const struct sockaddr_in *srv, const char *docroot)
     /* CS_OPEN: parse as many whole frames as have arrived. */
     for (;;) {
         struct nc_ws_frame f;
-        long used = nc_ws_frame_parse(c->rx, c->rxn, &f);
+        long used = nc_ws_frame_parse(c->rx, c->rxn, &f, NC_WS_SERVER);
         if (used == 0)
             break;                   /* partial frame, wait for more */
         if (used < 0)

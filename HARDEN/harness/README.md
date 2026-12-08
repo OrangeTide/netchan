@@ -204,3 +204,33 @@ the first rejection latched the session dead and the open() gate refused the
 genuine HELLO, so the responder never became ready. Fixed: the rejection is
 informational and the genuine HELLO establishes the session, `survived`.
 Verified discriminating against the restored failed-gate.
+
+## h_ws_frame.c  (transport H-021, H-022)
+
+```
+cc -m32 -g -fsanitize=address,undefined -I transport \
+    HARDEN/harness/h_ws_frame.c transport/nc_ws.c -o h_ws_frame32
+./h_ws_frame32
+```
+
+Build 32-bit to exercise H-021: a 70000-byte frame must emit the 8 length bytes
+00 00 00 00 00 01 11 70, and a payload that would wrap hdr+payload_len must be
+refused. Open (32-bit): the size_t shift of 56 is undefined (UBSan reports it)
+and the top length bytes are wrong. H-022 (any build): the parser rejects an
+unmasked client frame, a reserved bit, an over-long control frame, and a
+wrong-masked frame for the role, while a valid masked client frame parses.
+Fixed: `survived`. The 64-bit build runs the H-022 checks but does not
+discriminate H-021.
+
+## h_udp_mapped.c  (transport H-026)
+
+```
+cc -g -fsanitize=address,undefined -I transport -I src \
+    HARDEN/harness/h_udp_mapped.c transport/nc_udp.c -o h_udp_mapped
+./h_udp_mapped
+```
+
+Packs 1.2.3.4:5000 as a plain IPv4 sockaddr and as an IPv4-mapped IPv6 sockaddr
+(::ffff:1.2.3.4) and checks the two nc_addr values are identical. Open: the
+mapped form packed as family 6, len 19, differing from the family-4 len 7
+(`MISMATCH`). Fixed: both canonicalize to family 4, `survived`.

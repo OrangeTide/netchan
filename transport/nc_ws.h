@@ -77,14 +77,30 @@ size_t nc_ws_client_request(char *buf, size_t cap, const char *host,
  */
 int nc_ws_client_verify(const char *resp, size_t len, const char *expect);
 
+/* Pass NC_WS_SERVER when parsing frames received from a client: a server reads
+ * masked client frames, a client reads unmasked server frames, and a frame
+ * masked the wrong way for the role is rejected. */
+#define NC_WS_SERVER  0x01u
+
 /**
  * Parse one frame from the front of buf[0..len). buf must be writable: a
- * masked payload is unmasked in place. Returns the number of bytes the frame
- * occupies (so the caller can slide the buffer down), 0 if a full frame is
- * not present yet, or -1 on a protocol error. On success *f describes the
- * frame and f->payload points into buf.
+ * masked payload is unmasked in place. flags selects the role (see
+ * NC_WS_SERVER). Returns the number of bytes the frame occupies (so the caller
+ * can slide the buffer down), 0 if a full frame is not present yet, or -1 on a
+ * protocol error. On success *f describes the frame and f->payload points into
+ * buf.
+ *
+ * Protocol errors (-1) cover: a reserved bit set, an undefined opcode, a frame
+ * masked the wrong way for the role, a fragmented or over-125-byte control
+ * frame, and a declared payload length above NC_WS_MAX_PAYLOAD (1 MiB). That
+ * cap bounds how much a caller buffers for one frame. It does NOT bound time:
+ * a peer may declare a legal length and send the body slowly or never. The
+ * parser is stateless and cannot detect that, so a caller that reads from an
+ * untrusted peer must apply its own receive deadline and drop a connection that
+ * has not completed a frame within it (H-023).
  */
-long nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f);
+long nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f,
+                       unsigned flags);
 
 /**
  * Build a single FIN frame carrying payload with the given opcode into

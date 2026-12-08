@@ -57,7 +57,7 @@ main(void)
     CHECK(fl > 0);
     CHECK((frame[1] & 0x80) != 0);          /* mask bit set */
     struct nc_ws_frame f;
-    long used = nc_ws_frame_parse(frame, fl, &f);
+    long used = nc_ws_frame_parse(frame, fl, &f, NC_WS_SERVER);
     CHECK(used == (long)fl);
     CHECK(f.opcode == NC_WS_BINARY);
     CHECK(f.fin == 1);
@@ -65,7 +65,7 @@ main(void)
     CHECK(memcmp(f.payload, msg, strlen(msg)) == 0);
 
     /* Partial frame -> parser reports "need more" without consuming. */
-    CHECK(nc_ws_frame_parse(frame, fl - 1, &f) == 0);
+    CHECK(nc_ws_frame_parse(frame, fl - 1, &f, NC_WS_SERVER) == 0);
 
     /* Extended 16-bit length path (payload >= 126). */
     uint8_t big[400];
@@ -75,7 +75,7 @@ main(void)
                                   big, sizeof(big), NULL);   /* server: no mask */
     CHECK(bl == sizeof(big) + 4);
     CHECK((bframe[1] & 0x7f) == 126);
-    long bused = nc_ws_frame_parse(bframe, bl, &f);
+    long bused = nc_ws_frame_parse(bframe, bl, &f, 0);  /* client: server frames unmasked */
     CHECK(bused == (long)bl);
     CHECK(f.payload_len == sizeof(big));
     CHECK(memcmp(f.payload, big, sizeof(big)) == 0);

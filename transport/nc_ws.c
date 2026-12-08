@@ -285,18 +285,45 @@ nc_ws_client_verify(const char *resp, size_t len, const char *expect)
  ****************************************************************/
 
 long
-nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f)
+nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f, unsigned flags)
 {
     uint8_t *payload;
     uint64_t plen;
     size_t hdr = 2;
-    int masked;
+    int masked, opcode, fin, is_control;
 
     if (len < 2)
         return 0;
-    masked = (buf[1] & 0x80) != 0;
-    plen = buf[1] & 0x7f;
 
+    /* RFC 6455 frame rules, checked from the first two bytes so a malformed
+     * frame is rejected before any payload is buffered (H-022). */
+    if (buf[0] & 0x70)
+        return NC_WS_PARSE_ERR;   /* reserved bits set, no extension negotiated */
+
+    opcode = buf[0] & 0x0f;
+    fin = (buf[0] & 0x80) != 0;
+    is_control = (opcode & 0x08) != 0;
+
+    switch (opcode) {             /* only the defined opcodes */
+    case NC_WS_CONT: case NC_WS_TEXT: case NC_WS_BINARY:
+    case NC_WS_CLOSE: case NC_WS_PING: case NC_WS_PONG:
+        break;
+    default:
+        return NC_WS_PARSE_ERR;
+    }
+
+    masked = (buf[1] & 0x80) != 0;
+    /* A server reads masked client frames; a client reads unmasked server
+     * frames. A frame masked the wrong way for the role is a protocol error. */
+    if (masked != ((flags & NC_WS_SERVER) != 0))
+        return NC_WS_PARSE_ERR;
+
+    /* A control frame must be a single unfragmented frame of at most 125
+     * bytes, so its length field can never be the 126/127 extended form. */
+    if (is_control && (!fin || (buf[1] & 0x7f) > 125))
+        return NC_WS_PARSE_ERR;
+
+    plen = buf[1] & 0x7f;
     if (plen == 126) {
         if (len < 4) return 0;
         plen = (uint64_t)buf[2] << 8 | buf[3];
@@ -321,8 +348,8 @@ nc_ws_frame_parse(uint8_t *buf, size_t len, struct nc_ws_frame *f)
         for (uint64_t i = 0; i < plen; i++)
             payload[i] ^= mk[i & 3];
     }
-    f->opcode = buf[0] & 0x0f;
-    f->fin = (buf[0] & 0x80) != 0;
+    f->opcode = opcode;
+    f->fin = fin;
     f->payload = payload;
     f->payload_len = (size_t)plen;
     return (long)(hdr + plen);
@@ -343,15 +370,19 @@ nc_ws_frame_build(uint8_t *out, size_t cap, int opcode,
         hdr += 2;
     if (mask4)
         hdr += 4;
-    if (cap < hdr + payload_len)
+    /* Reject a payload so large that hdr + payload_len would wrap size_t,
+     * before the comparison below trusts the sum (H-021). */
+    if (payload_len > (size_t)-1 - hdr || cap < hdr + payload_len)
         return 0;
 
     out[0] = (uint8_t)(0x80 | (opcode & 0x0f));   /* FIN + opcode */
     mbit = mask4 ? 0x80 : 0;
     if (payload_len > 0xffff) {
         out[1] = mbit | 127;
+        /* Widen before shifting: a size_t may be 32-bit, where a shift of up
+         * to 56 would be undefined and the high length bytes wrong (H-021). */
         for (int i = 0; i < 8; i++)
-            out[2 + i] = (uint8_t)(payload_len >> (56 - i * 8));
+            out[2 + i] = (uint8_t)((uint64_t)payload_len >> (56 - i * 8));
         o = 10;
     } else if (payload_len >= 126) {
         out[1] = mbit | 126;

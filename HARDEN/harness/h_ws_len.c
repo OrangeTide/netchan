@@ -19,7 +19,7 @@ main(void)
     buf[1] = 127;             /* 8-byte extended length follows, not masked */
     memset(buf + 2, 0xff, 8); /* declared length 0xFFFFFFFFFFFFFFFF */
 
-    r = nc_ws_frame_parse(buf, sizeof(buf), &f);
+    r = nc_ws_frame_parse(buf, sizeof(buf), &f, 0);
     printf("parse returned %ld, payload_len=%zu\n", r, f.payload_len);
     if (r == -1) { printf("survived\n"); return 0; }
     printf("NOT REJECTED\n");
