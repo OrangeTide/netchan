@@ -1,12 +1,13 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-040248
-ledger-hash: 54dbb
+stamp: 20261208-043032
+ledger-hash: 55c82
 source: HARDEN.md (the ledger block)
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-043032.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **1 open BLOCK**, **6 open HOLD**, 2 open opportunities, 4 fixed.
+As of 2026-12-08 UTC: **1 open BLOCK**, **6 open HOLD**, 1 open opportunities, 5 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
@@ -27,12 +28,10 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
   where: `auth/keystore.c:355;auth/nc_auth.c:298`; writers: -
 - **OPP H-028** (crypto): Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse  
   where: `crypto/nc_crypto.c:226`; writers: -
-- **OPP H-063** (supply): No fuzz target covers the beacon, STUN, reach, auth decoders, or keystore; CI fuzzes only netchan_feed and the server admit path  
-  where: `tests/fuzz_netchan_feed.c;.github/workflows/ci.yml:94`; writers: -
 
 ### Since the archived report
 
-- (first report; no predecessor to compare)
+- H-063 OPP FIXED (was OPP OPEN)
 
 ## Counts
 
@@ -42,7 +41,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 | HOLD | 6 | 0 | 0 | 0 | 6 |
 | WARN | 23 | 1 | 0 | 0 | 24 |
 | NOTE | 26 | 0 | 1 | 0 | 27 |
-| OPP | 2 | 0 | 0 | 0 | 2 |
+| OPP | 1 | 1 | 0 | 0 | 2 |
 | all | | | | | 63 |
 
 ## Every finding, one line
@@ -109,7 +108,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-060 NOTE OPEN [supply]: pages.yml grants pages:write and id-token:write to a build job that also runs on pull_request (`.github/workflows/pages.yml:23`)
 - H-061 NOTE OPEN [supply]: The vendored monocypher and modular-make carry no recorded digest, so a later update cannot be checked against a known-good hash (`VENDORING.md:145`)
 - H-062 NOTE OPEN [auth]: A kdf "none" key file is not checked for the public key matching the secret key on load (`auth/keystore.c:501`)
-- H-063 OPP OPEN [supply]: No fuzz target covers the beacon, STUN, reach, auth decoders, or keystore; CI fuzzes only netchan_feed and the server admit path (`tests/fuzz_netchan_feed.c;.github/workflows/ci.yml:94`)
+- H-063 OPP FIXED [supply]: No fuzz target covered the beacon, STUN, reach, auth decoders, or keystore; a FUZZ_STANDALONE target now exists for each, replayed by the suite and live-fuzzed in a CI matrix job (`tests/fuzz_beacon.c;tests/fuzz_stun.c;tests/fuzz_reach.c;tests/fuzz_auth.c;tests/fuzz_keystore.c;.github/workflows/ci.yml`)
 
 ## How to read this, and how to check it
 
@@ -187,5 +186,5 @@ H-059	NOTE	OPEN	supply	CI pins most third-party actions by mutable tag, with onl
 H-060	NOTE	OPEN	supply	pages.yml grants pages:write and id-token:write to a build job that also runs on pull_request	.github/workflows/pages.yml:23	The write scopes sit only on the deploy job, not the PR-triggered build	HARDEN/aux-supply-privacy.md#H-034	-
 H-061	NOTE	OPEN	supply	The vendored monocypher and modular-make carry no recorded digest, so a later update cannot be checked against a known-good hash	VENDORING.md:145	A digest file records the vendored versions and CI checks it	HARDEN/aux-supply-privacy.md#H-035	-
 H-062	NOTE	OPEN	auth	A kdf "none" key file is not checked for the public key matching the secret key on load	auth/keystore.c:501	Loading a key file whose pk does not match its sk is rejected	HARDEN/aux-supply-privacy.md#H-036	-
-H-063	OPP	OPEN	supply	No fuzz target covers the beacon, STUN, reach, auth decoders, or keystore; CI fuzzes only netchan_feed and the server admit path	tests/fuzz_netchan_feed.c;.github/workflows/ci.yml:94	A parser fuzz target for one of these decoders is built and replayed in CI	HARDEN/aux-supply-privacy.md#H-037	-
+H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth decoders, or keystore; a FUZZ_STANDALONE target now exists for each, replayed by the suite and live-fuzzed in a CI matrix job	tests/fuzz_beacon.c;tests/fuzz_stun.c;tests/fuzz_reach.c;tests/fuzz_auth.c;tests/fuzz_keystore.c;.github/workflows/ci.yml	Each parser fuzz target builds and replays its corpus in CI (make run-tests) and runs a live libFuzzer session; reviewer-run 20s sessions were clean under ASan/UBSan	HARDEN/aux-supply-privacy.md#H-037	commit:7b8a33b
 ```

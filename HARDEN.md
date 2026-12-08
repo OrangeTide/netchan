@@ -109,11 +109,18 @@ H-059	NOTE	OPEN	supply	CI pins most third-party actions by mutable tag, with onl
 H-060	NOTE	OPEN	supply	pages.yml grants pages:write and id-token:write to a build job that also runs on pull_request	.github/workflows/pages.yml:23	The write scopes sit only on the deploy job, not the PR-triggered build	HARDEN/aux-supply-privacy.md#H-034	-
 H-061	NOTE	OPEN	supply	The vendored monocypher and modular-make carry no recorded digest, so a later update cannot be checked against a known-good hash	VENDORING.md:145	A digest file records the vendored versions and CI checks it	HARDEN/aux-supply-privacy.md#H-035	-
 H-062	NOTE	OPEN	auth	A kdf "none" key file is not checked for the public key matching the secret key on load	auth/keystore.c:501	Loading a key file whose pk does not match its sk is rejected	HARDEN/aux-supply-privacy.md#H-036	-
-H-063	OPP	OPEN	supply	No fuzz target covers the beacon, STUN, reach, auth decoders, or keystore; CI fuzzes only netchan_feed and the server admit path	tests/fuzz_netchan_feed.c;.github/workflows/ci.yml:94	A parser fuzz target for one of these decoders is built and replayed in CI	HARDEN/aux-supply-privacy.md#H-037	-
+H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth decoders, or keystore; a FUZZ_STANDALONE target now exists for each, replayed by the suite and live-fuzzed in a CI matrix job	tests/fuzz_beacon.c;tests/fuzz_stun.c;tests/fuzz_reach.c;tests/fuzz_auth.c;tests/fuzz_keystore.c;.github/workflows/ci.yml	Each parser fuzz target builds and replays its corpus in CI (make run-tests) and runs a live libFuzzer session; reviewer-run 20s sessions were clean under ASan/UBSan	HARDEN/aux-supply-privacy.md#H-037	commit:7b8a33b
 ```
 
 ## Round log
 
+- 2026-12-08, round 2 phase 1 at 7b8a33b: parser fuzz coverage (H-063 FIXED).
+  Added FUZZ_STANDALONE targets for the beacon, STUN, reach, auth, and keystore
+  decoders, each with a small checked-in corpus, wired into the suite and a CI
+  matrix job. All five were fuzzed locally 20 to 25 s under ASan/UBSan with
+  clang 18 (115k to 3M runs), no crash: evidence for the round-1 reading that
+  these parsers bound their reads. No new findings. The remaining aux rows are
+  correctness and policy, not memory safety, and are phase 2 work.
 - 2026-12-07, round 1 at 200c143: 63 rows (3 BLOCK, 4 HOLD, 20 WARN, 34 NOTE, 2 OPP). 4 fixed in
   commit 9cf9e46: H-001 (fragment compaction heap overflow) and H-003 (sizing multiply overflow)
   in the core, H-017 (WebSocket 64-bit length wrap) in the transport, and H-047 (no SECURITY.md).
