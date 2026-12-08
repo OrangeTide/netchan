@@ -57,9 +57,12 @@ Whether anything needs framing depends on what carries it. netchan's reliable
 channel preserves message boundaries, so `examples/auth/` puts a tag byte in
 front and is done: the login and the application share one channel and nothing
 is length prefixed. A carrier that hands back bytes rather than messages, a TCP
-socket or a WebSocket, needs the boundaries put back, and `nc_auth` ships
-`nc_auth_frame` and `nc_auth_framer_*` for exactly that. Neither knows anything
-about netchan.
+socket or a WebSocket, needs the boundaries put back: a length in front of each
+message and reassembly on the far side. `nc_auth` ships `nc_auth_frame` and
+`nc_auth_framer_*` for exactly that, because otherwise every caller writes the
+same twenty lines and some get the partial read wrong. The helper knows nothing
+about netchan: bytes go in, whole messages come out, which is also what lets a
+test drive both state machines in one process with no transport at all.
 
 A form also arrives while the conversation is suspended waiting for a human, so
 it has to be copied somewhere that outlives the caller's receive buffer.
@@ -67,13 +70,6 @@ it has to be copied somewhere that outlives the caller's receive buffer.
 from the application, which is also where the real cap on an unauthenticated
 peer ends up: a stranger can make the server hold exactly as much as its
 operator chose to offer.
-
-A stream hands back bytes rather than messages, so somebody has to write the
-length in front of each one and reassemble on the far side. `nc_auth` ships
-that, because otherwise every caller writes the same twenty lines and some of
-them get the partial read wrong. The helper knows nothing about netchan either:
-bytes go in, whole messages come out, which is what keeps a test able to drive
-both state machines in one process with no transport at all.
 
 ## Trusting the server on first contact
 
@@ -103,7 +99,7 @@ A registration form tells a stranger whether a username is taken, which is an
 account enumeration oracle. Every signup flow has one. The alternative is to
 register against an identity the server never echoes back and let the display
 name be chosen afterward, which is more machinery than the problem deserves
-here. Note that this does undo the property `nc_auth`'s demo store protects when
+here. This does undo the property `nc_auth`'s demo store protects when
 it offers identical methods for known and unknown users. The two cannot both
 hold.
 
