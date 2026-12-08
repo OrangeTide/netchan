@@ -409,3 +409,27 @@ Still open and reasoned-only in this surface: H-011, H-013, H-014.
 
 Still open and reasoned-only in this surface: H-013, H-014. H-013 hangs on the
 H-004 threat-model decision; H-014 is environment-dependent.
+
+## Round 2 phase 3, H-013 (at 4d025af)
+
+- H-013 (FIXED, 4d025af): resolved as deliberate behavior with corrected
+  documentation, per the user's decision (option B of two: keep reply-to-
+  peer_addr, or adopt QUIC-style reply-to-source). The PATH_RESPONSE is sent to
+  peer_addr, not the challenge's source. In a single-side migration (the case
+  the protocol supports) the responder's peer_addr is the static challenger, so
+  the echo reaches it. Replying to the datagram source would make a conn_id
+  holder a reflector, bouncing a PATH_RESPONSE to any address it spoofs as the
+  source of a forged challenge. The simultaneous-bilateral-migration case is not
+  validated here and is left to the crypto decorator (H-004), which is also what
+  makes a forged challenge unspoofable. First-packet peer_addr adoption is
+  likewise return-routability-checked by the caller's cookie handshake, now
+  stated at the adoption site.
+
+  The original falsifier asserted the reply must go to the challenge source (B).
+  That asserts the behavior we deliberately did not adopt, so it was amended to
+  a runnable check that pins the chosen behavior: a fed PATH_CHALLENGE produces a
+  PATH_RESPONSE addressed to peer_addr carrying the echoed nonce. Harness:
+  h_core_pathreply.c.
+
+Still open and reasoned-only in this surface: H-014 (weak fallback RNG,
+environment-dependent).
