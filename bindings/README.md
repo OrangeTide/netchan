@@ -28,8 +28,9 @@ it returns `NCB_OK` or `NCB_ERR`.
 ## What the bindings cover
 
 The full surface of `netchan_bind.h`: the protocol core (connections,
-channels, events, statistics, configuration, and addresses built from a host
-and port), the encrypted transport (`nc_crypto`), service discovery
+channels, events, statistics, explicit memory sizing, configuration, and
+addresses built from a host and port), the encrypted transport (`nc_crypto`),
+service discovery
 (`nc_beacon`), the key and password files (`keystore`), and the login
 conversation (`nc_auth`, both sides, including forms and stream framing).
 

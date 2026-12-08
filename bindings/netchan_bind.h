@@ -93,6 +93,16 @@ void     ncb_cfg_get(const ncb_cfg *cfg, unsigned *mtu, unsigned *chan_window,
  ****************************************************************/
 
 ncb_conn *ncb_open(int server);      /* NULL on failure */
+
+/** Open with an explicit sizing. Each field follows struct netchan_sizing; a
+ * zero field takes the built-in default. ncb_footprint returns the bytes one
+ * connection of that sizing occupies, and ncb_sizing_default reports the
+ * defaults (any out pointer may be NULL). */
+ncb_conn *ncb_open_sized(int server, int pool_bufs, size_t max_msg,
+                         int max_chan);
+size_t    ncb_footprint(int pool_bufs, size_t max_msg, int max_chan);
+void      ncb_sizing_default(int *pool_bufs, size_t *max_msg, int *max_chan);
+
 void      ncb_disconnect(ncb_conn *c);
 void      ncb_close(ncb_conn *c);
 void      ncb_config(ncb_conn *c, const ncb_cfg *cfg);
@@ -156,6 +166,10 @@ void      ncb_event_redirect_addr(const ncb_event *ev, ncb_addr *out);
 void ncb_conn_stats(ncb_conn *c, uint32_t out[4]);
 void ncb_chan_stats(ncb_chan *ch, uint32_t out[4]);
 
+/** Fragments dropped on this connection: partial reassemblies reaped when a
+ * datagram was lost. A diagnostic counter, separate from the stats arrays. */
+uint32_t ncb_frags_dropped(ncb_conn *c);
+
 /****************************************************************
  * Crypto -- the encrypted transport decorator
  ****************************************************************/
@@ -177,6 +191,11 @@ void   ncb_crypto_identity_public(uint8_t out[32], const uint8_t static_sk[32]);
 size_t ncb_crypto_handshake_packet(ncb_crypto *c, uint8_t *out, size_t cap);
 int    ncb_crypto_ready(ncb_crypto *c);
 int    ncb_crypto_failed(ncb_crypto *c);
+
+/** 1 once a packet from the peer has opened, which proves the peer holds the
+ * keys, not merely that the initiator consumed a HELLO. An application that
+ * must not act until the peer is confirmed gates on this, not ncb_crypto_ready. */
+int    ncb_crypto_peer_confirmed(ncb_crypto *c);
 
 /** Copy the 32-byte session id into out. Returns NCB_OK once ready, NCB_ERR
  * before that. */
@@ -374,6 +393,15 @@ int         ncb_auth_value_bool(const ncb_auth *a, const char *name,
 uint32_t    ncb_auth_value_choice(const ncb_auth *a, const char *name);
 
 void ncb_auth_server_token(ncb_auth *a, const uint8_t *tok, size_t len);
+
+/** Finish a submission that returned NC_AUTH_IA_WAIT. verdict is one of the
+ * NC_AUTH_IA_* values. For NC_AUTH_IA_MORE, build the next form by calling
+ * ncb_auth_resume_form to get a reset builder, filling it with the
+ * ncb_form_builder_* calls, and passing it here; for a DONE or DENIED verdict
+ * pass NULL. token, when non-NULL, lets the client resume on a new connection. */
+ncb_form_builder *ncb_auth_resume_form(ncb_auth *a);
+void ncb_auth_server_resume(ncb_auth *a, int verdict, const ncb_form_builder *fb,
+                            const uint8_t *token, size_t token_len);
 
 /* Building a server form inside begin, submit, or resume. The title and note
  * default to empty. add_field returns the new field's index, or NCB_ERR when

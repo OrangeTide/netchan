@@ -123,8 +123,24 @@ section("core", function()
     local stats = client:conn_stats()
     check(type(stats.pkts_sent) == "number" and stats.pkts_sent > 0,
           "connection stats count sent packets")
+    check(type(client:frags_dropped()) == "number",
+          "frags_dropped reports a count")
     client:close()
     server:close()
+end)
+
+---------------------------------------------------------------------------
+-- 1b. Sizing: defaults, footprint, and a sized open
+---------------------------------------------------------------------------
+
+section("sizing", function()
+    local d = nc.sizing_default()
+    check(d.pool_bufs > 0 and d.max_msg > 0 and d.max_chan > 0,
+          "sizing_default reports positive defaults")
+    check(nc.footprint(0, 0, 0) > 0, "footprint of the default sizing is positive")
+    local c = nc.open_sized(0, 8, 1024, 4)
+    check(c ~= nil, "a sized connection opens")
+    if c then c:close() end
 end)
 
 ---------------------------------------------------------------------------
@@ -145,6 +161,8 @@ section("crypto", function()
     check(a:open(hb) == nil, "initiator consumes the responder HELLO")
     check(a:ready() and b:ready(), "both sides are ready after the handshake")
     check(not a:failed() and not b:failed(), "neither side failed")
+    check(not a:peer_confirmed(),
+          "initiator is not peer-confirmed before a packet from the peer")
     check(a:session_id() ~= nil and a:session_id() == b:session_id(),
           "both sides hold the same session id")
 

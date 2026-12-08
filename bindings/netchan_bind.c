@@ -214,6 +214,44 @@ ncb_open(int server)
     return (ncb_conn *)netchan_open(server);
 }
 
+/* The sizing fields follow struct netchan_sizing: a zero field takes the
+ * built-in default, so a caller passes 0 for anything it does not tune. */
+ncb_conn *
+ncb_open_sized(int server, int pool_bufs, size_t max_msg, int max_chan)
+{
+    struct netchan_sizing s;
+
+    s.pool_bufs = pool_bufs;
+    s.max_msg = max_msg;
+    s.max_chan = max_chan;
+    return (ncb_conn *)netchan_open_sized(server, &s);
+}
+
+size_t
+ncb_footprint(int pool_bufs, size_t max_msg, int max_chan)
+{
+    struct netchan_sizing s;
+
+    s.pool_bufs = pool_bufs;
+    s.max_msg = max_msg;
+    s.max_chan = max_chan;
+    return netchan_footprint(&s);
+}
+
+void
+ncb_sizing_default(int *pool_bufs, size_t *max_msg, int *max_chan)
+{
+    struct netchan_sizing s;
+
+    netchan_sizing_default(&s);
+    if (pool_bufs)
+        *pool_bufs = s.pool_bufs;
+    if (max_msg)
+        *max_msg = s.max_msg;
+    if (max_chan)
+        *max_chan = s.max_chan;
+}
+
 void
 ncb_disconnect(ncb_conn *c)
 {
@@ -417,6 +455,12 @@ ncb_chan_stats(ncb_chan *ch, uint32_t out[4])
     out[3] = s.msgs_recv;
 }
 
+uint32_t
+ncb_frags_dropped(ncb_conn *c)
+{
+    return netchan_frags_dropped((struct netchan_conn *)c);
+}
+
 /****************************************************************
  * Crypto
  ****************************************************************/
@@ -491,7 +535,11 @@ void
 ncb_crypto_free(ncb_crypto *c)
 {
     if (c) {
-        memset(&c->c, 0, sizeof(c->c));
+        /* nc_crypto_destroy wipes the key material with a barrier the compiler
+         * cannot drop, which a plain memset before free can be (HARDEN H-024).
+         * The binding must not leave session or identity secrets in freed
+         * memory any more than the C library does. */
+        nc_crypto_destroy(&c->c);
         free(c);
     }
 }
@@ -537,6 +585,12 @@ int
 ncb_crypto_failed(ncb_crypto *c)
 {
     return nc_crypto_failed(&c->c) ? 1 : 0;
+}
+
+int
+ncb_crypto_peer_confirmed(ncb_crypto *c)
+{
+    return nc_crypto_peer_confirmed(&c->c) ? 1 : 0;
 }
 
 int
@@ -1322,6 +1376,30 @@ void
 ncb_auth_server_token(ncb_auth *a, const uint8_t *tok, size_t len)
 {
     nc_auth_server_token(&a->a, tok, len);
+}
+
+/* Finishing a submission that returned NC_AUTH_IA_WAIT. The next form, needed
+ * only when verdict is NC_AUTH_IA_MORE, is built through the same builder the
+ * interactive callbacks use: call ncb_auth_resume_form, fill it with the
+ * ncb_form_builder_* calls, and hand it back here. Pass NULL for a DONE or
+ * DENIED verdict. */
+ncb_form_builder *
+ncb_auth_resume_form(ncb_auth *a)
+{
+    return a ? auth_builder(a) : NULL;
+}
+
+void
+ncb_auth_server_resume(ncb_auth *a, int verdict, const ncb_form_builder *fb,
+                       const uint8_t *token, size_t token_len)
+{
+    const struct nc_form *form = NULL;
+
+    if (fb) {
+        fb_finish((ncb_form_builder *)fb);
+        form = &((const ncb_form_builder *)fb)->form;
+    }
+    nc_auth_server_resume(&a->a, verdict, form, token, token_len);
 }
 
 const char *

@@ -147,6 +147,9 @@ begin
     end;
   Check(received = sent, 'server received the bytes that were sent');
 
+  { A clean small exchange drops no fragments. }
+  Check(ncb_frags_dropped(client) = 0, 'client reassembly dropped no fragments');
+
   { Free what this section created. }
   ncb_chan_close(tx);
   ncb_event_free(ev);
@@ -191,6 +194,9 @@ begin
     ncb_crypto_session_id(cb, @sidB[0]);
     Check(CompareByte(sidA, sidB, 32) = 0, 'both sides agree on the session id');
 
+    { A side is peer-confirmed only after it opens a packet from the peer. }
+    Check(ncb_crypto_peer_confirmed(ca) = 0, 'side 0 is not peer-confirmed before a sealed packet');
+
     plain := 'attack at dawn';
     NcbCryptoSeal(ca, plain, sealed);
     n := NcbCryptoOpen(cb, sealed, got);
@@ -200,6 +206,9 @@ begin
     NcbCryptoSeal(cb, plain, sealed);
     n := NcbCryptoOpen(ca, sealed, got);
     Check((n = Length(plain)) and (got = plain), 'side 1 to side 0 round trip');
+
+    { Having opened a sealed packet from the peer, side 0 is now confirmed. }
+    Check(ncb_crypto_peer_confirmed(ca) = 1, 'side 0 is peer-confirmed after opening a sealed packet');
   end;
 
   ncb_crypto_free(ca);
@@ -303,6 +312,34 @@ begin
   ncb_auth_free(a);
 end;
 
+{ ---- 5. Sizing: defaults, footprint, and a sized open ---- }
+
+procedure SizingDemo;
+var
+  poolBufs, maxChan: cint;
+  maxMsg: csize_t;
+  footDefault, footSized: csize_t;
+  c: TNcbConn;
+begin
+  writeln('5. sizing: query the defaults, size a connection explicitly');
+
+  { Read the built-in defaults, then confirm each one is positive. }
+  ncb_sizing_default(@poolBufs, @maxMsg, @maxChan);
+  Check((poolBufs > 0) and (maxMsg > 0) and (maxChan > 0),
+        'sizing defaults are all positive');
+
+  { A zero field means "use the default", so the two footprints agree. }
+  footDefault := ncb_footprint(0, 0, 0);
+  footSized := ncb_footprint(poolBufs, maxMsg, maxChan);
+  Check(footDefault > 0, 'the default sizing has a positive footprint');
+  Check(footDefault = footSized, 'zero fields fall back to the defaults');
+
+  { A sized open with explicit, smaller limits still produces a connection. }
+  c := ncb_open_sized(0, 8, 1024, 4);
+  Check(c <> nil, 'opened a connection with an explicit sizing');
+  if c <> nil then ncb_close(c);
+end;
+
 { ---- Main ---- }
 
 begin
@@ -316,11 +353,12 @@ begin
   CryptoDemo;
   BeaconDemo;
   AuthDemo;
+  SizingDemo;
 
   writeln;
   if failures > 0 then begin
     writeln(failures, ' check(s) failed');
     Halt(1);
   end;
-  writeln('ok: core, crypto, beacon and auth checks passed');
+  writeln('ok: core, crypto, beacon, auth and sizing checks passed');
 end.

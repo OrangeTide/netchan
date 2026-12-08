@@ -200,6 +200,9 @@ procedure ncb_cfg_get(cfg: TNcbCfg; mtu: Pointer; chan_window: Pointer; idle_tim
 { ---- Raw externals: connection lifecycle ---- }
 
 function ncb_open(server: cint): TNcbConn; cdecl; external NETCHAN_C_LIB name 'ncb_open';
+function ncb_open_sized(server: cint; pool_bufs: cint; max_msg: csize_t; max_chan: cint): TNcbConn; cdecl; external NETCHAN_C_LIB name 'ncb_open_sized';
+function ncb_footprint(pool_bufs: cint; max_msg: csize_t; max_chan: cint): csize_t; cdecl; external NETCHAN_C_LIB name 'ncb_footprint';
+procedure ncb_sizing_default(pool_bufs: Pointer; max_msg: Pointer; max_chan: Pointer); cdecl; external NETCHAN_C_LIB name 'ncb_sizing_default';
 procedure ncb_disconnect(c: TNcbConn); cdecl; external NETCHAN_C_LIB name 'ncb_disconnect';
 procedure ncb_close(c: TNcbConn); cdecl; external NETCHAN_C_LIB name 'ncb_close';
 procedure ncb_config(c: TNcbConn; cfg: TNcbCfg); cdecl; external NETCHAN_C_LIB name 'ncb_config';
@@ -240,6 +243,7 @@ procedure ncb_event_redirect_addr(ev: TNcbEvent; out_: TNcbAddr); cdecl; externa
 
 procedure ncb_conn_stats(c: TNcbConn; out_: Pointer); cdecl; external NETCHAN_C_LIB name 'ncb_conn_stats';
 procedure ncb_chan_stats(ch: TNcbChan; out_: Pointer); cdecl; external NETCHAN_C_LIB name 'ncb_chan_stats';
+function ncb_frags_dropped(c: TNcbConn): cuint32; cdecl; external NETCHAN_C_LIB name 'ncb_frags_dropped';
 
 { ---- Raw externals: crypto ---- }
 
@@ -257,6 +261,7 @@ procedure ncb_crypto_identity_public(out_: PByte; static_sk: PByte); cdecl; exte
 function ncb_crypto_handshake_packet(c: TNcbCrypto; out_: PByte; cap: csize_t): csize_t; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_handshake_packet';
 function ncb_crypto_ready(c: TNcbCrypto): cint; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_ready';
 function ncb_crypto_failed(c: TNcbCrypto): cint; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_failed';
+function ncb_crypto_peer_confirmed(c: TNcbCrypto): cint; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_peer_confirmed';
 function ncb_crypto_session_id(c: TNcbCrypto; out_: PByte): cint; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_session_id';
 function ncb_crypto_seal(c: TNcbCrypto; plain: PByte; len: csize_t; out_: PByte; cap: csize_t): clong; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_seal';
 function ncb_crypto_open(c: TNcbCrypto; pkt: PByte; len: csize_t; out_: PByte; cap: csize_t): clong; cdecl; external NETCHAN_C_LIB name 'ncb_crypto_open';
@@ -380,6 +385,8 @@ function ncb_auth_value_bool(a: TNcbAuth; name: PAnsiChar; fallback: cint): cint
 function ncb_auth_value_choice(a: TNcbAuth; name: PAnsiChar): cuint32; cdecl; external NETCHAN_C_LIB name 'ncb_auth_value_choice';
 
 procedure ncb_auth_server_token(a: TNcbAuth; tok: PByte; len: csize_t); cdecl; external NETCHAN_C_LIB name 'ncb_auth_server_token';
+function ncb_auth_resume_form(a: TNcbAuth): TNcbFormBuilder; cdecl; external NETCHAN_C_LIB name 'ncb_auth_resume_form';
+procedure ncb_auth_server_resume(a: TNcbAuth; verdict: cint; fb: TNcbFormBuilder; token: PByte; token_len: csize_t); cdecl; external NETCHAN_C_LIB name 'ncb_auth_server_resume';
 
 { ---- Raw externals: building a server form ---- }
 

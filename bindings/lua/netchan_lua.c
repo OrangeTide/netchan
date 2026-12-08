@@ -878,6 +878,50 @@ l_open(lua_State *L)
     return 1;
 }
 
+/* open_sized(server, pool_bufs, max_msg, max_chan): each sizing argument is
+ * optional and 0 (the default) takes the built-in value for that field. */
+static int
+l_open_sized(lua_State *L)
+{
+    int server = luaL_checkint(L, 1);
+    int pool_bufs = (int)luaL_optinteger(L, 2, 0);
+    size_t max_msg = (size_t)luaL_optinteger(L, 3, 0);
+    int max_chan = (int)luaL_optinteger(L, 4, 0);
+    struct conn_ud *cu = new_handle(L, sizeof(*cu), MT_CONN);
+
+    cu->c = ncb_open_sized(server ? 1 : 0, pool_bufs, max_msg, max_chan);
+    if (!cu->c)
+        return luaL_error(L, "netchan: could not open a connection");
+    return 1;
+}
+
+/* footprint(pool_bufs, max_msg, max_chan): bytes one connection of that sizing
+ * occupies. sizing_default(): the three default sizing values. */
+static int
+l_footprint(lua_State *L)
+{
+    int pool_bufs = (int)luaL_optinteger(L, 1, 0);
+    size_t max_msg = (size_t)luaL_optinteger(L, 2, 0);
+    int max_chan = (int)luaL_optinteger(L, 3, 0);
+
+    lua_pushinteger(L, (lua_Integer)ncb_footprint(pool_bufs, max_msg, max_chan));
+    return 1;
+}
+
+static int
+l_sizing_default(lua_State *L)
+{
+    int pool_bufs = 0, max_chan = 0;
+    size_t max_msg = 0;
+
+    ncb_sizing_default(&pool_bufs, &max_msg, &max_chan);
+    lua_createtable(L, 0, 3);
+    set_int(L, "pool_bufs", (lua_Integer)pool_bufs);
+    set_int(L, "max_msg", (lua_Integer)max_msg);
+    set_int(L, "max_chan", (lua_Integer)max_chan);
+    return 1;
+}
+
 static int
 l_conn_gc(lua_State *L)
 {
@@ -1053,6 +1097,15 @@ l_conn_stats(lua_State *L)
     set_int(L, "rtt_min_ms", s[1]);
     set_int(L, "pkts_sent", s[2]);
     set_int(L, "pkts_recv", s[3]);
+    return 1;
+}
+
+static int
+l_conn_frags_dropped(lua_State *L)
+{
+    struct conn_ud *cu = check_conn(L, 1);
+
+    lua_pushinteger(L, (lua_Integer)ncb_frags_dropped(cu->c));
     return 1;
 }
 
@@ -1293,6 +1346,15 @@ l_crypto_failed(lua_State *L)
     struct crypto_ud *cu = check_crypto(L, 1);
 
     lua_pushboolean(L, ncb_crypto_failed(cu->c) != 0);
+    return 1;
+}
+
+static int
+l_crypto_peer_confirmed(lua_State *L)
+{
+    struct crypto_ud *cu = check_crypto(L, 1);
+
+    lua_pushboolean(L, ncb_crypto_peer_confirmed(cu->c) != 0);
     return 1;
 }
 
@@ -2159,6 +2221,34 @@ l_auth_server_token(lua_State *L)
     return 0;
 }
 
+/* resume_form() returns a reset form builder to fill for a MORE resume. */
+static int
+l_auth_resume_form(lua_State *L)
+{
+    struct auth_ud *au = check_auth(L, 1);
+
+    push_fb(L, ncb_auth_resume_form(au->a));
+    return 1;
+}
+
+/* server_resume(verdict, form_builder_or_nil, token_or_nil): finish a WAIT. */
+static int
+l_auth_server_resume(lua_State *L)
+{
+    struct auth_ud *au = check_auth(L, 1);
+    int verdict = luaL_checkint(L, 2);
+    ncb_form_builder *fb = NULL;
+    const uint8_t *tok = NULL;
+    size_t len = 0;
+
+    if (!lua_isnoneornil(L, 3))
+        fb = check_fb(L, 3)->fb;
+    if (!lua_isnoneornil(L, 4))
+        tok = (const uint8_t *)luaL_checklstring(L, 4, &len);
+    ncb_auth_server_resume(au->a, verdict, fb, tok, len);
+    return 0;
+}
+
 /* Answers read inside a submit callback. They work on a view too. */
 static int
 l_auth_value_text(lua_State *L)
@@ -2592,6 +2682,7 @@ static const luaL_Reg conn_methods[] = {
     { "poll", l_conn_poll },
     { "chan_open", l_conn_chan_open },
     { "conn_stats", l_conn_stats },
+    { "frags_dropped", l_conn_frags_dropped },
     { NULL, NULL },
 };
 
@@ -2639,6 +2730,7 @@ static const luaL_Reg crypto_methods[] = {
     { "handshake_packet", l_crypto_handshake_packet },
     { "ready", l_crypto_ready },
     { "failed", l_crypto_failed },
+    { "peer_confirmed", l_crypto_peer_confirmed },
     { "session_id", l_crypto_session_id },
     { "seal", l_crypto_seal },
     { "open", l_crypto_open },
@@ -2698,6 +2790,8 @@ static const luaL_Reg auth_methods[] = {
     { "server_init", l_auth_server_init },
     { "server_interactive", l_auth_server_interactive },
     { "server_token", l_auth_server_token },
+    { "resume_form", l_auth_resume_form },
+    { "server_resume", l_auth_server_resume },
     { "value_text", l_auth_value_text },
     { "value_int", l_auth_value_int },
     { "value_bool", l_auth_value_bool },
@@ -2743,6 +2837,9 @@ static const luaL_Reg module_funcs[] = {
     { "cfg", l_cfg },
     { "event", l_event },
     { "open", l_open },
+    { "open_sized", l_open_sized },
+    { "footprint", l_footprint },
+    { "sizing_default", l_sizing_default },
     { "crypto_cfg", l_crypto_cfg },
     { "crypto", l_crypto },
     { "crypto_identity_public", l_crypto_identity_public },
