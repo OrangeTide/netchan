@@ -66,6 +66,11 @@
 #define NC_NOBUF            (-1)    /* "no buffer" sentinel for slot indices */
 
 #define NC_DEFAULT_MTU      1200
+/* Below this a fragment payload (mtu - packet header - data header) would
+ * wrap and the control flush would underflow, so netchan_config clamps up to
+ * it. Chosen to clear the largest handshake/control frame with payload to
+ * spare, and to stay under the small MTUs a fragmentation test sets. */
+#define NC_MIN_MTU          48
 #define NC_DEFAULT_WINDOW   65536
 #define NC_DEFAULT_IDLE_MS  30000
 #define NC_DEFAULT_RT_MS    100
@@ -874,6 +879,13 @@ process_connect_accept(struct netchan_conn *c, const uint8_t *p, size_t len)
      * second NETCHAN_EV_CONNECTED for one connection. */
     if (c->state == NETCHAN_STATE_CONNECTED)
         return 10;
+    /* Only a client that is mid-handshake may be driven to CONNECTED by an
+     * accept. In NEW or CLOSED there is no outstanding INIT, so an accept is
+     * unsolicited and must not revive the connection. REDIRECTING is the one
+     * other state that waits on an accept (the redirect's new server). */
+    if (c->state != NETCHAN_STATE_CONNECTING &&
+        c->state != NETCHAN_STATE_REDIRECTING)
+        return 10;
     c->remote_id = server_id;
     c->state = NETCHAN_STATE_CONNECTED;
     ev_push(c, NETCHAN_EV_CONNECTED, NULL);
@@ -886,6 +898,10 @@ process_connect_redirect(struct netchan_conn *c, const uint8_t *p, size_t len)
     uint32_t new_id;
     uint8_t addr_type;
     struct nc_addr a;
+    /* A redirect is a server-to-client move; only a connected client acts on
+     * it. A server object, or a client not yet connected, consumes the frame
+     * but does nothing (H-009). */
+    int act = !c->server && c->state == NETCHAN_STATE_CONNECTED;
 
     if (len < 12) return NETCHAN_ERR_PROTO;
     new_id = rd32(p + 1);
@@ -900,7 +916,7 @@ process_connect_redirect(struct netchan_conn *c, const uint8_t *p, size_t len)
         a.a[0] = 4;
         memcpy(a.a + 1, p + 6, 4);   /* IPv4 address */
         memcpy(a.a + 5, p + 10, 2);  /* port, big-endian */
-        if (!c->redirect_seen) {
+        if (act && !c->redirect_seen) {
             ev_push_redirect(c, &a, new_id);
             c->redirect_seen = 1;
         }
@@ -911,7 +927,7 @@ process_connect_redirect(struct netchan_conn *c, const uint8_t *p, size_t len)
         a.a[0] = 6;
         memcpy(a.a + 1, p + 6, 16);  /* IPv6 address */
         memcpy(a.a + 17, p + 22, 2); /* port, big-endian */
-        if (!c->redirect_seen) {
+        if (act && !c->redirect_seen) {
             ev_push_redirect(c, &a, new_id);
             c->redirect_seen = 1;
         }
@@ -1019,6 +1035,17 @@ process_channel_open(struct netchan_conn *c, const uint8_t *p, size_t len)
     dir = p[3];
     ct_len = p[4];
     if (len < (size_t)(5 + ct_len)) return NETCHAN_ERR_PROTO;
+
+    /* A channel may only open on an established connection. In NEW or CLOSED
+     * there is no session to carry it, so consume and ignore rather than
+     * spinning up a channel for an unconnected peer (H-009). */
+    if (c->state != NETCHAN_STATE_CONNECTED)
+        return 5 + ct_len;
+
+    /* Reject an unknown type or direction rather than letting a stray value
+     * fall through to a sender role (H-015). */
+    if (type > NETCHAN_STREAM || dir > NETCHAN_DIR_RECV)
+        return 5 + ct_len;
 
     if (c->channels[chan_id]) {
         ctrl_channel_close(c, chan_id, 1);
@@ -1247,6 +1274,10 @@ process_ack(struct netchan_conn *c, const uint8_t *p, size_t len)
         int16_t diff;
 
         if (!o->active) continue;
+        /* Only an entry that has actually been transmitted can be
+         * acknowledged. Without this a forged ACK with a high sequence retires
+         * entries the sender has not sent yet, dropping them unsent (H-007). */
+        if (o->attempts == 0) continue;
         diff = (int16_t)(o->seq - acked_seq);
         if (diff <= 0) {
             ch->bytes_in_flight -= o->len;
@@ -1583,6 +1614,10 @@ void
 netchan_config(struct netchan_conn *c, const struct netchan_cfg *cfg)
 {
     c->cfg = *cfg;
+    /* A tiny MTU would wrap the fragment-payload arithmetic and underflow the
+     * control flush; hold it to a sane floor. */
+    if (c->cfg.mtu < NC_MIN_MTU)
+        c->cfg.mtu = NC_MIN_MTU;
 }
 
 int

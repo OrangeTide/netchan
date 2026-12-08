@@ -51,3 +51,31 @@ cc -g -fsanitize=address,undefined -I src \
 Asks for a sizing whose `pool_bufs * max_msg` overflows size_t. Open:
 `netchan_open_sized` returns a non-NULL undersized connection. Fixed: footprint
 0 and open NULL, and the default sizing is still accepted; `survived`.
+
+## h_core_backpressure.c  (core H-002, reliable over-ack on a full receiver)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_backpressure.c -o h_core_backpressure
+./h_core_backpressure
+```
+
+Feeds 64 in-order one-byte reliable messages to a receiver that never drains.
+The ring holds 63. Open: `recv_seq` reached 64 and the ACK reported 63,
+acknowledging the dropped 64th. Fixed: `recv_seq` is 63 and the ACK reports 62;
+`survived`.
+
+## h_core_gating.c  (core H-007, H-009, H-012, H-015, frame role/state gating)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_gating.c -o h_core_gating
+./h_core_gating
+```
+
+Runs one check per finding: an ACK cannot retire an unsent entry (H-007); an
+ACCEPT cannot revive a NEW or CLOSED client and a REDIRECT fed to a server
+object queues no event and a CHANNEL_OPEN is ignored outside CONNECTED (H-009);
+a tiny mtu is clamped to the floor (H-012); a CHANNEL_OPEN with an out-of-range
+direction opens no channel (H-015). Open: the matching check prints a diagnostic
+and the program returns non-zero. Fixed: `survived`.
