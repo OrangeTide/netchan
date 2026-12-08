@@ -234,3 +234,54 @@ Packs 1.2.3.4:5000 as a plain IPv4 sockaddr and as an IPv4-mapped IPv6 sockaddr
 (::ffff:1.2.3.4) and checks the two nc_addr values are identical. Open: the
 mapped form packed as family 6, len 19, differing from the family-4 len 7
 (`MISMATCH`). Fixed: both canonicalize to family 4, `survived`.
+
+## h_server.c  (server H-029..H-038, admission cluster)
+
+```
+cc -g -fsanitize=address,undefined -DNC_SERVER_FILL_HOOK \
+    -I server -I src -I third_party \
+    HARDEN/harness/h_server.c src/netchan.c third_party/monocypher.c -o h_server
+./h_server
+```
+
+A unity build: it includes `server/nc_server.c` directly (so it reaches the
+static cookie and hash helpers) and links the core and monocypher as separate
+translation units. Built with `-DNC_SERVER_FILL_HOOK`, a test-only seam in
+`fill_random` that routes entropy through `nc_server_fill_hook`, which the
+harness defines so a rotation RNG failure can be forced. The macro is never set
+in a production build.
+
+One check per finding. Open: the matching check prints a diagnostic and the
+program returns non-zero; H-036 additionally trips ASan (a 200-byte over-read in
+`cookie_with`). Fixed: `survived`.
+
+- H-029: a cookie-valid INIT with version 0x7f is admitted, rejected by the
+  core (stays NEW), and its slot is released, so a later legitimate peer is
+  admitted. Open: the bad INIT pins a slot (count 1).
+- H-030: with the rotation interval 1000 ms, a cookie minted at t=1000 is
+  rejected after a single rotation call at t=3001 (two elapsed intervals). Open:
+  one rotation per call keeps it in the previous generation, accepted.
+- H-031: a rotation whose RNG fails must not advance the timer. The harness
+  forces one failure, then recovers and rotates twice on the elapsed-time
+  schedule, which retires the mint secret. Open: the failed rotation advanced
+  the timer, so the secret is still in the previous generation, accepted.
+- H-032: with max_peers_per_addr 2, three handshakes from one address leave the
+  live count at 2. Open: all three are admitted (count 3).
+- H-033: a hand-built 12-byte cold INIT draws no challenge. Open: it enqueues a
+  25-byte challenge, an amplifier. The real client pads its INIT to the floor.
+- H-034: with a peer's accept pending and four forged-source challenges queued,
+  the first datagram out is the peer's (addressed to the peer). Open: a queued
+  challenge precedes it.
+- H-035: a cookie minted for id X from an address is rejected when echoed for id
+  Y from the same address. Open: it verifies for any id (bound to the address
+  only).
+- H-036: nc_server_feed returns NETCHAN_ERR for from.len 0 and for from.len 200
+  and sends nothing. Open: both are accepted, and len 200 over-reads a[].
+- H-037: a cold INIT bearing an admitted peer's id, replayed from a third
+  address, does not make that peer re-send its accept. Open: it is routed to the
+  peer, which re-accepts to its own address.
+- H-038: ht_insert/ht_find/ht_remove on a crafted probe chain (four keys in one
+  bucket) keep every surviving key findable after a head and a middle deletion.
+  Open: a naive clear without backward shift loses the keys past the hole. The
+  O(1) claim itself (no slot scan, no rebuild) is established by inspection;
+  this check guards the backward-shift deletion the rework introduced.

@@ -207,3 +207,68 @@
 - Harness-ready but not run: H-018 (fill ring with 63 forged INITs, then drain), H-020 (len 0 and len 200 feed), H-021 (established-peer id routing).
 - Reasoned only, needs a seam or measurement: H-015 (needs a stubbed fill_random), H-022 (needs timing with max_peers 64 and 1 << 20).
 - No BLOCK. The header claim "a spoofed-source flood allocates nothing" holds: a forged-source INIT with no valid cookie takes no slot. H-013 and H-016 need a real source address, which is outside the spoofed-source claim.
+
+## ROUND 2 (fixes), commit 3f159a6
+
+All ten findings are fixed. The reviewer's scratch programs are superseded by
+one in-repo harness, HARDEN/harness/h_server.c, a unity build over
+server/nc_server.c with one check per finding (build line in
+HARDEN/harness/README.md). Each check was confirmed to discriminate by
+reintroducing its bug into a copy of the fixed file and seeing the check fail.
+The ledger ids H-013..H-022 here map to ledger rows H-029..H-038.
+
+### What changed in the code
+
+- H-036: nc_server_feed rejects from->len 0 or above NC_ADDR_MAX before any
+  cookie work, so the oversized over-read of a[] is gone.
+- H-035: the cookie MAC now covers the 32-bit INIT id as well as the packed
+  address (cookie_with), so a cookie is bound to one id. Wire-neutral: the
+  cookie stays opaque to the client.
+- H-030, H-031: cookie_rotate steps once per elapsed interval (capped at two),
+  so an idle server retires an old cookie by time, and it draws the new secret
+  first and commits only on success, leaving both secrets and the timer
+  untouched on an RNG failure. The discarded previous secret is now wiped.
+- H-029: after netchan_accept, nc_server_feed keeps the slot only when the conn
+  reached CONNECTED; otherwise it resets the conn and returns the slot, so a
+  bad-version or malformed INIT cannot pin a slot.
+- H-032: a new cfg field, max_peers_per_addr (default max(1, max_peers/8)),
+  caps live peers from one source address.
+- H-034: nc_server_send_next interleaves challenges with peer output, trying one
+  then the other and alternating which goes first, so neither starves.
+- H-037: an INIT is routed to an admitted peer only when it comes from that
+  peer's recorded address; otherwise it is dropped (no feed, no timer refresh).
+- H-038: a second hash table keyed by the client INIT id replaces the linear
+  slot_for_client scan, and ht_remove does backward-shift deletion in place of
+  ht_rebuild, so the cold path is O(1). reap_slot removes from both tables.
+- H-033 (core): ctrl_connect_init pads a cold INIT to NETCHAN_INIT_MIN_BYTES
+  (48), and nc_server_feed drops an INIT below that floor, so the reply is never
+  larger than the request.
+
+### Amended falsifiers
+
+Two falsifiers were rewritten because the owner-chosen fix changed the
+observable behavior; the original text is kept here for the record.
+
+- H-015 (ledger H-031). Original: "a pre-failure cookie is rejected during the
+  failing window." That describes a fail-closed design. The chosen fix instead
+  commits nothing and does not advance the timer, so a pre-failure cookie still
+  verifies while the RNG is down, but the next successful call rotates at once
+  rather than a full interval later. The new falsifier forces one RNG failure,
+  then recovers and rotates on the elapsed-time schedule, and checks that the
+  pre-failure cookie is retired. The old falsifier would never pass under this
+  design and did not discriminate the timer-advance bug.
+- H-021 (ledger H-037). Original: the spoofed INIT "produces a challenge to that
+  third address and does not refresh the victim's timer." The chosen fix drops a
+  known-id INIT from a non-matching address outright (no challenge), which is
+  the more conservative choice: an unauthenticated id is never allowed to open a
+  second mapping. The new falsifier checks the essential property, that the
+  spoofed INIT does not make the victim re-send its accept.
+
+### Still not covered
+
+- The O(1) claim in H-038 is argued by inspection (slot_for_client and
+  ht_rebuild are gone); the harness exercises the backward-shift deletion the
+  rework introduced, not wall-clock timing at max_peers 2^20.
+- The two OPPORTUNITIES are closed in passing: slot_for_client and ht_rebuild
+  are removed (H-038), and the discarded previous secret is now wiped on
+  rotation.
