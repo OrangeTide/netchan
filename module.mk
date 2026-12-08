@@ -79,3 +79,11 @@ analyze :
 .PHONY : check-vendored
 check-vendored :
 	@cd $(NETCHAN_TOP). && sha256sum -c third_party/SHA256SUMS
+
+# The microser IDL compiler must run under any POSIX awk. This generates a
+# reference .idl under every awk installed and requires identical output, so a
+# gawk-ism or an associative-array iteration-order dependence is caught.
+# Install mawk alongside gawk to make it meaningful. See tools/idl-portable.sh.
+.PHONY : check-idl-portable
+check-idl-portable :
+	@sh $(NETCHAN_TOP)tools/idl-portable.sh

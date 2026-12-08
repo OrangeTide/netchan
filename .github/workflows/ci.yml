@@ -46,6 +46,15 @@ jobs:
       - name: Check vendored digests
         run: make check-vendored
 
+      # The IDL compiler must run under any POSIX awk. Install a second dialect
+      # so the check compares gawk against mawk rather than gawk against
+      # itself; busybox awk is already on the runner.
+      - name: Install a second awk
+        run: sudo apt-get update && sudo apt-get install -y gawk mawk
+
+      - name: Check the IDL compiler is awk-portable
+        run: make check-idl-portable
+
   build:
     name: ${{ matrix.os }} / ${{ matrix.cc }}
     runs-on: ${{ matrix.os }}

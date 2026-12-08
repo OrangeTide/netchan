@@ -61,4 +61,9 @@ case "$lang" in
 esac
 
 dir=$(dirname "$0")
-exec awk -v base="$BASE" -f "$dir/microser-parse.awk" -f "$dir/$backend" "$INPUT"
+# AWK selects the interpreter, so a build or a portability check can run this
+# under a specific dialect (mawk, busybox awk). Any POSIX awk works; the
+# default is whatever is named awk. Left unquoted so a two-word command such
+# as "busybox awk" splits into the command and its argument.
+# shellcheck disable=SC2086
+exec ${AWK:-awk} -v base="$BASE" -f "$dir/microser-parse.awk" -f "$dir/$backend" "$INPUT"
