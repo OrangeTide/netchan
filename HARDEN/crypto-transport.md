@@ -229,3 +229,21 @@ Four crypto decorator rows are resolved; one is accepted.
 
 Still open in this surface: H-019 (responder poisoned by a first spoofed HELLO,
 and a verify rejection latches the session dead), which is the owner's decision.
+
+## Round 2 phase 4, H-019 (at efe862c)
+
+- H-019 (FIXED, efe862c): resolved by the owner's choice of a non-latching retry
+  in the library (over a document-only cookie contract). consume_hello no longer
+  kills the session on a rejection: it records the verdict in c->failed (cleared
+  on each fresh HELLO) but leaves have_key clear, so a later acceptable HELLO
+  still establishes the session. nc_crypto_open no longer refuses everything once
+  failed is set, so a rejected HELLO does not block the next one; the have_key
+  gate still ignores a HELLO once keys are derived, preserving the no-mid-session-
+  re-key property. nc_crypto_failed is now informational, not fatal, and the
+  header says so. This covers both the responder (a spoofed first HELLO) and an
+  initiator fed a spoofed responder HELLO. The residual first-bind in accept-any
+  mode (no verify hook) is fundamental to an anonymous HELLO and is closed by the
+  nc_server admission cookie, now documented in nc_crypto.h. Harness
+  h_crypto_retry.c, verified discriminating against the pre-fix latch.
+
+The crypto surface now has no open rows.

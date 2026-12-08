@@ -1,36 +1,30 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-072454
-ledger-hash: 5f591
+stamp: 20261208-073302
+ledger-hash: 603e2
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-072454.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-073302.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **0 open BLOCK**, **2 open HOLD**, 0 open opportunities, 36 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **1 open HOLD**, 0 open opportunities, 37 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
 
-- **HOLD H-019** (crypto): On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover  
-  where: `crypto/nc_crypto.c:376;crypto/nc_crypto.c:351`; writers: -
 - **HOLD H-029** (server): A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently  
   where: `server/nc_server.c:403;src/netchan.c:808`; writers: -
 
 ### Since the archived report
 
-- H-018 HOLD FIXED (was HOLD OPEN)
-- H-020 WARN FIXED (was WARN OPEN)
-- H-024 NOTE FIXED (was NOTE OPEN)
-- H-027 NOTE FIXED (was NOTE OPEN)
-- H-028 OPP ACCEPTED (was OPP OPEN)
+- H-019 HOLD FIXED (was HOLD OPEN)
 
 ## Counts
 
 | sev | OPEN | FIXED | ACCEPTED | RETIRED | all |
 |---|---|---|---|---|---|
 | BLOCK | 0 | 4 | 0 | 0 | 4 |
-| HOLD | 2 | 4 | 0 | 0 | 6 |
+| HOLD | 1 | 5 | 0 | 0 | 6 |
 | WARN | 11 | 13 | 0 | 0 | 24 |
 | NOTE | 9 | 14 | 4 | 0 | 27 |
 | OPP | 0 | 1 | 1 | 0 | 2 |
@@ -56,7 +50,7 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-016 NOTE FIXED [core]: STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE (`src/netchan.c:2127;src/netchan.c:2268`)
 - H-017 BLOCK FIXED [transport]: A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer (`transport/nc_ws.c:303`)
 - H-018 HOLD FIXED [crypto]: A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it (`crypto/nc_crypto.c:188`)
-- H-019 HOLD OPEN [crypto]: On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover (`crypto/nc_crypto.c:376;crypto/nc_crypto.c:351`)
+- H-019 HOLD FIXED [crypto]: On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover (`crypto/nc_crypto.c:373;crypto/nc_crypto.c:417`)
 - H-020 WARN FIXED [crypto]: The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready (`crypto/nc_crypto.c:405;crypto/nc_crypto.h:146`)
 - H-021 WARN OPEN [transport]: nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap (`transport/nc_ws.c:328`)
 - H-022 WARN OPEN [transport]: The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules (`transport/nc_ws.c:287;transport/nc_ws.c:301`)
@@ -134,7 +128,7 @@ H-015	NOTE	FIXED	core	CHANNEL_OPEN does not validate dir or type, so a dir other
 H-016	NOTE	FIXED	core	STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE	src/netchan.c:2127;src/netchan.c:2268	Open a stream channel, write and send, drop the ACK, pass the timeout: retransmissions must be greater than 0	HARDEN/core.md#H-016	commit:e3c981f
 H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer	transport/nc_ws.c:303	HARDEN/harness/h_ws_len.c: a frame with a 2^64-near length returns -1 (survived); before the fix it returned 9 with payload_len SIZE_MAX	HARDEN/crypto-transport.md#H-001	commit:9cf9e46
 H-018	HOLD	FIXED	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:188	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0 (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-002	commit:c8530ec
-H-019	HOLD	OPEN	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:376;crypto/nc_crypto.c:351	A bogus HELLO followed by a genuine HELLO plus DATA still opens the session; a later genuine HELLO clears a prior verify failure	HARDEN/crypto-transport.md#H-003	-
+H-019	HOLD	FIXED	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:373;crypto/nc_crypto.c:417	A responder fed a rejected HELLO then the genuine pinned HELLO becomes ready, and the prior verify failure is cleared (harness h_crypto_retry.c); the residual first-bind in accept-any mode is closed by the nc_server admission cookie, documented in nc_crypto.h	HARDEN/crypto-transport.md#H-003	commit:efe862c
 H-020	WARN	FIXED	crypto	The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready	crypto/nc_crypto.c:405;crypto/nc_crypto.h:146	ready stays keys-derived, but nc_crypto_peer_confirmed() is false until a peer DATA opens and true after, and the header draws the distinction (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-004	commit:c8530ec
 H-021	WARN	OPEN	transport	nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap	transport/nc_ws.c:328	On a 32-bit build, building a 70000-byte payload emits the correct 8 length bytes	HARDEN/crypto-transport.md#H-005	-
 H-022	WARN	OPEN	transport	The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules	transport/nc_ws.c:287;transport/nc_ws.c:301	A caller-level test shows an unmasked client frame, a set RSV bit, and an over-long control frame are each rejected	HARDEN/crypto-transport.md#H-006	-

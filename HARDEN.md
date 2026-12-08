@@ -65,7 +65,7 @@ H-015	NOTE	FIXED	core	CHANNEL_OPEN does not validate dir or type, so a dir other
 H-016	NOTE	FIXED	core	STREAM channels are never retransmitted, and bytes_in_flight underflows for non-reliable types because it is only incremented for RELIABLE	src/netchan.c:2127;src/netchan.c:2268	Open a stream channel, write and send, drop the ACK, pass the timeout: retransmissions must be greater than 0	HARDEN/core.md#H-016	commit:e3c981f
 H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made hdr+plen wrap, so the fully-arrived check passed, payload_len came back SIZE_MAX, and a masked frame would unmask about 2^64 bytes past the buffer	transport/nc_ws.c:303	HARDEN/harness/h_ws_len.c: a frame with a 2^64-near length returns -1 (survived); before the fix it returned 9 with payload_len SIZE_MAX	HARDEN/crypto-transport.md#H-001	commit:9cf9e46
 H-018	HOLD	FIXED	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:188	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0 (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-002	commit:c8530ec
-H-019	HOLD	OPEN	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:376;crypto/nc_crypto.c:351	A bogus HELLO followed by a genuine HELLO plus DATA still opens the session; a later genuine HELLO clears a prior verify failure	HARDEN/crypto-transport.md#H-003	-
+H-019	HOLD	FIXED	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:373;crypto/nc_crypto.c:417	A responder fed a rejected HELLO then the genuine pinned HELLO becomes ready, and the prior verify failure is cleared (harness h_crypto_retry.c); the residual first-bind in accept-any mode is closed by the nc_server admission cookie, documented in nc_crypto.h	HARDEN/crypto-transport.md#H-003	commit:efe862c
 H-020	WARN	FIXED	crypto	The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready	crypto/nc_crypto.c:405;crypto/nc_crypto.h:146	ready stays keys-derived, but nc_crypto_peer_confirmed() is false until a peer DATA opens and true after, and the header draws the distinction (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-004	commit:c8530ec
 H-021	WARN	OPEN	transport	nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap	transport/nc_ws.c:328	On a 32-bit build, building a 70000-byte payload emits the correct 8 length bytes	HARDEN/crypto-transport.md#H-005	-
 H-022	WARN	OPEN	transport	The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules	transport/nc_ws.c:287;transport/nc_ws.c:301	A caller-level test shows an unmasked client frame, a set RSV bit, and an over-long control frame are each rejected	HARDEN/crypto-transport.md#H-006	-
@@ -114,6 +114,19 @@ H-063	OPP	FIXED	supply	No fuzz target covered the beacon, STUN, reach, auth deco
 
 ## Round log
 
+- 2026-12-08, round 2 phase 4, H-019 at efe862c: spoofed-HELLO poisoning and the
+  permanent failed latch. Resolved by the owner's choice of a non-latching retry
+  in the library (over a document-only cookie contract). A rejected HELLO before
+  keys exist no longer kills the session: consume_hello records the verdict but
+  leaves have_key clear, and nc_crypto_open no longer blocks on failed, so a
+  later genuine HELLO still establishes the session (for responder and initiator
+  alike). The have_key gate still prevents mid-session re-key. nc_crypto_failed
+  is redefined as informational. The residual accept-any first-bind is closed by
+  the nc_server admission cookie, documented in nc_crypto.h. Harness
+  h_crypto_retry.c, verified discriminating. The crypto surface now has no open
+  rows; what remains on the ledger is the transport rows (H-021, H-022, H-023,
+  H-026), the server-admission cluster (H-029..H-038), and supply chain (phase
+  5).
 - 2026-12-08, round 2 phase 4, crypto at c8530ec: four decorator rows resolved,
   one accepted. FIXED in c8530ec: H-018 (derive_session rejects a low-order peer
   static key, mirroring the ephemeral check), H-020 (ready kept as keys-derived,
