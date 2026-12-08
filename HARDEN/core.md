@@ -379,3 +379,18 @@ h_core_resource.c.
   underflows.
 
 Still open and reasoned-only in this surface: H-010, H-011, H-013, H-014.
+
+## Round 2 phase 3, H-010 (at 80de85e)
+
+- H-010 (FIXED, 80de85e): two changes stop a data burst from dropping the
+  terminal event. EV_DATA is coalesced to one queued event per channel (a
+  per-channel ev_data_pending flag set on push, cleared on poll), so the
+  high-volume event can no longer fill the 15-entry ring. DISCONNECTED is no
+  longer pushed into the ring at all: the close paths set a connection-level
+  disconnect_pending flag and netchan_poll delivers it once after the ring
+  drains, so a full ring can never swallow it. The event now arrives after any
+  buffered events, which lets the caller finish reading before it reaps.
+  Harness: h_core_events.c, which feeds 20 zero-length DATA frames then a
+  DISCONNECT and confirms DISCONNECTED is still polled.
+
+Still open and reasoned-only in this surface: H-011, H-013, H-014.
