@@ -25,3 +25,9 @@ A connection moves through a small state machine. It opens with a handshake, rea
 
 ![states](states.svg)
 
+## Trust model
+
+The plaintext core does not authenticate or encrypt anything. A connection is identified by a 32-bit id that travels in every datagram header in the clear, and the core accepts a frame on the strength of that id alone. Treat it as a bearer token: anyone who can read one datagram learns the id. Confidentiality, integrity, and authentication of peers are the `nc_crypto` decorator's job. Any deployment that faces untrusted peers must run the connection sealed by `nc_crypto`. The core cannot check that the decorator is present, so this is a contract the application keeps, not a guard the core enforces.
+
+Connection migration has one extra safeguard that does not need the decorator. Moving a session to a new source address requires a keyed proof over a challenge nonce, using a per-connection secret exchanged once during the handshake. This stops a party that has seen only a mid-session datagram, so it knows the id but not the secret, from moving the session to itself. It does not help against an observer who also saw the handshake, and it is not a substitute for `nc_crypto`. See `HARDEN/DESIGN-migration-key.md`.
+

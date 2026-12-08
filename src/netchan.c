@@ -53,6 +53,7 @@
 #define NC_FRAME_CONNECT_COOKIE  0x0E
 
 #define NC_PATH_NONCE_LEN   8
+#define NC_MIGRATE_KEY_LEN  16      /* per-connection migration secret (H-004) */
 
 #define NC_MAX_CHANNELS     256
 #define NC_EVENT_QUEUE      16
@@ -258,6 +259,103 @@ nc_random_nonce(uint8_t out[NC_PATH_NONCE_LEN])
     out[6] = (uint8_t)(b >> 8);  out[7] = (uint8_t)b;
 }
 
+/* Fill a buffer with random bytes from the same source as nc_random_id, four
+ * bytes at a time. Used for the per-connection migration secret, which must be
+ * unpredictable to a party that has not seen the handshake. */
+static void
+nc_random_bytes(uint8_t *out, size_t len)
+{
+    size_t i = 0;
+
+    while (i < len) {
+        uint32_t w = nc_random_id();
+        size_t n = len - i < 4 ? len - i : 4;
+        size_t j;
+
+        for (j = 0; j < n; j++)
+            out[i + j] = (uint8_t)(w >> (8 * j));
+        i += n;
+    }
+}
+
+/*
+ * SipHash-2-4: a small keyed pseudo-random function, used as a MAC over the
+ * migration nonce. The core authenticates the migration gate with it rather
+ * than linking a crypto library; confidentiality and full datagram integrity
+ * remain the nc_crypto decorator's job. See HARDEN/DESIGN-migration-key.md.
+ */
+static uint64_t
+nc_rotl64(uint64_t x, int b)
+{
+    return (x << b) | (x >> (64 - b));
+}
+
+static uint64_t
+nc_siphash(const uint8_t key[NC_MIGRATE_KEY_LEN],
+           const uint8_t *in, size_t inlen)
+{
+    uint64_t k0 = 0, k1 = 0;
+    uint64_t v0, v1, v2, v3;
+    uint64_t b;
+    size_t i;
+    int r;
+
+    for (i = 0; i < 8; i++) {
+        k0 |= (uint64_t)key[i] << (8 * i);
+        k1 |= (uint64_t)key[8 + i] << (8 * i);
+    }
+    v0 = 0x736f6d6570736575ull ^ k0;
+    v1 = 0x646f72616e646f6dull ^ k1;
+    v2 = 0x6c7967656e657261ull ^ k0;
+    v3 = 0x7465646279746573ull ^ k1;
+
+#define NC_SIPROUND                                             \
+    do {                                                        \
+        v0 += v1; v1 = nc_rotl64(v1, 13); v1 ^= v0;             \
+        v0 = nc_rotl64(v0, 32);                                 \
+        v2 += v3; v3 = nc_rotl64(v3, 16); v3 ^= v2;             \
+        v0 += v3; v3 = nc_rotl64(v3, 21); v3 ^= v0;             \
+        v2 += v1; v1 = nc_rotl64(v1, 17); v1 ^= v2;             \
+        v2 = nc_rotl64(v2, 32);                                 \
+    } while (0)
+
+    b = (uint64_t)inlen << 56;
+    for (i = 0; i + 8 <= inlen; i += 8) {
+        uint64_t m = 0;
+        int j;
+
+        for (j = 0; j < 8; j++)
+            m |= (uint64_t)in[i + j] << (8 * j);
+        v3 ^= m;
+        NC_SIPROUND; NC_SIPROUND;
+        v0 ^= m;
+    }
+    for (r = 0; i + (size_t)r < inlen; r++)
+        b |= (uint64_t)in[i + r] << (8 * r);
+    v3 ^= b;
+    NC_SIPROUND; NC_SIPROUND;
+    v0 ^= b;
+    v2 ^= 0xff;
+    NC_SIPROUND; NC_SIPROUND; NC_SIPROUND; NC_SIPROUND;
+
+#undef NC_SIPROUND
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+/* Write the migration proof for a nonce: SipHash(migrate_key, nonce), 8 bytes
+ * little-endian. Challenger and responder compute it the same way. */
+static void
+nc_migrate_proof(const uint8_t key[NC_MIGRATE_KEY_LEN],
+                 const uint8_t nonce[NC_PATH_NONCE_LEN],
+                 uint8_t out[NC_PATH_NONCE_LEN])
+{
+    uint64_t mac = nc_siphash(key, nonce, NC_PATH_NONCE_LEN);
+    int i;
+
+    for (i = 0; i < 8; i++)
+        out[i] = (uint8_t)(mac >> (8 * i));
+}
+
 /****************************************************************
  * Internal structures
  ****************************************************************/
@@ -364,6 +462,15 @@ struct netchan_conn {
     uint8_t  path_pending;      /* a challenge is queued to send */
     uint8_t  path_attempts;
     uint32_t path_sent_ms;
+
+    /* Per-connection migration secret, established in the handshake (the server
+     * mints it at accept, the client reads it from CONNECT_ACCEPT) and never
+     * sent again. The migration gate proves knowledge of it instead of merely
+     * echoing the challenge nonce, so a party that has seen only a mid-session
+     * datagram (it knows conn_id but not this key) cannot move the session. See
+     * HARDEN/DESIGN-migration-key.md (H-004). */
+    uint8_t  migrate_key[NC_MIGRATE_KEY_LEN];
+    uint8_t  migrate_key_set;
 
     /* server side: the handoff target of an in-flight redirect, kept so the
      * service routine can rebuild the frame on each retransmit. The retransmit
@@ -610,12 +717,15 @@ ctrl_connect_init(struct netchan_conn *c)
 static void
 ctrl_connect_accept(struct netchan_conn *c)
 {
-    uint8_t *p = ctrl_reserve(c, 10);
+    uint8_t *p = ctrl_reserve(c, 10 + NC_MIGRATE_KEY_LEN);
     if (!p) return;
     p[0] = NC_FRAME_CONNECT_ACCEPT;
     wr32(p + 1, c->local_id);
     p[5] = NC_VERSION;
     wr32(p + 6, c->cfg.idle_timeout_ms);
+    /* The migration secret rides the accept and nowhere else; the server minted
+     * it in netchan_accept before the first send (H-004). */
+    memcpy(p + 10, c->migrate_key, NC_MIGRATE_KEY_LEN);
 }
 
 /* The wire frame is [0x03][new_id: u32][packed nc_addr], and the packed address
@@ -949,7 +1059,7 @@ process_connect_accept(struct netchan_conn *c, const uint8_t *p, size_t len)
     uint32_t server_id, idle;
     uint8_t version;
 
-    if (len < 10) return NETCHAN_ERR_PROTO;
+    if (len < 10 + NC_MIGRATE_KEY_LEN) return NETCHAN_ERR_PROTO;
     if (c->server) return NETCHAN_ERR_PROTO;
     server_id = rd32(p + 1);
     version = p[5];
@@ -961,18 +1071,22 @@ process_connect_accept(struct netchan_conn *c, const uint8_t *p, size_t len)
      * again must be idempotent: ignore it once connected, or we would push a
      * second NETCHAN_EV_CONNECTED for one connection. */
     if (c->state == NETCHAN_STATE_CONNECTED)
-        return 10;
+        return 10 + NC_MIGRATE_KEY_LEN;
     /* Only a client that is mid-handshake may be driven to CONNECTED by an
      * accept. In NEW or CLOSED there is no outstanding INIT, so an accept is
      * unsolicited and must not revive the connection. REDIRECTING is the one
      * other state that waits on an accept (the redirect's new server). */
     if (c->state != NETCHAN_STATE_CONNECTING &&
         c->state != NETCHAN_STATE_REDIRECTING)
-        return 10;
+        return 10 + NC_MIGRATE_KEY_LEN;
     c->remote_id = server_id;
+    /* Store the migration secret the server minted; the migration gate proves
+     * knowledge of it (H-004). */
+    memcpy(c->migrate_key, p + 10, NC_MIGRATE_KEY_LEN);
+    c->migrate_key_set = 1;
     c->state = NETCHAN_STATE_CONNECTED;
     ev_push(c, NETCHAN_EV_CONNECTED, NULL);
-    return 10;
+    return 10 + NC_MIGRATE_KEY_LEN;
 }
 
 static int
@@ -1078,32 +1192,42 @@ process_pong(struct netchan_conn *c, const uint8_t *p, size_t len)
 static int
 process_path_challenge(struct netchan_conn *c, const uint8_t *p, size_t len)
 {
+    uint8_t proof[NC_PATH_NONCE_LEN];
+
     if (len < 1 + NC_PATH_NONCE_LEN) return NETCHAN_ERR_PROTO;
     /*
-     * Echo the nonce back over the control queue, which is flushed to
-     * peer_addr. This is deliberate, not the challenge's source address: in a
-     * single-side migration the responder's peer_addr is the challenger (the
-     * static end), so the echo reaches it. Replying to the datagram's source
-     * instead would turn a holder of the conn_id into a reflector, bouncing a
-     * PATH_RESPONSE to any address it spoofs as the source of a forged
-     * challenge. The cost is that a simultaneous migration of both ends is not
-     * validated here; that is left to the crypto decorator (H-004), which is
-     * also what makes a forged challenge unspoofable in the first place.
+     * Answer with a keyed proof over the nonce, not the nonce itself, so only a
+     * party that holds the connection's migration secret can pass the gate.
+     * Without the key there is nothing to prove with, so stay silent (H-004).
+     *
+     * The response rides the control queue, which is flushed to peer_addr. That
+     * is deliberate, not the challenge's source: in a single-side migration the
+     * responder's peer_addr is the challenger, so the response reaches it, and
+     * replying to the datagram source would turn a conn_id holder into a
+     * reflector. See HARDEN/DESIGN-migration-key.md.
      */
-    ctrl_path_response(c, p + 1);
+    if (!c->migrate_key_set)
+        return 1 + NC_PATH_NONCE_LEN;
+    nc_migrate_proof(c->migrate_key, p + 1, proof);
+    ctrl_path_response(c, proof);
     return 1 + NC_PATH_NONCE_LEN;
 }
 
 static int
 process_path_response(struct netchan_conn *c, const uint8_t *p, size_t len)
 {
+    uint8_t expect[NC_PATH_NONCE_LEN];
+
     if (len < 1 + NC_PATH_NONCE_LEN) return NETCHAN_ERR_PROTO;
-    /* The nonce is the whole proof: unguessable and used once, so a reply that
-     * carries it can only come from the host we challenged. Adopt the candidate
-     * as the peer address and retire the challenge. A reply that does not match,
-     * or arrives with nothing in flight, is ignored. */
-    if (c->path_addr.len > 0 &&
-        memcmp(p + 1, c->path_nonce, NC_PATH_NONCE_LEN) == 0) {
+    /* Adopt the candidate only if the response is the keyed proof over the
+     * nonce we sent. An attacker that knows the conn_id but not the migration
+     * secret cannot produce it, so echoing the raw nonce no longer passes. A
+     * reply with nothing in flight, no key, or a wrong proof is ignored
+     * (H-004). */
+    if (!c->migrate_key_set || c->path_addr.len == 0)
+        return 1 + NC_PATH_NONCE_LEN;
+    nc_migrate_proof(c->migrate_key, c->path_nonce, expect);
+    if (memcmp(p + 1, expect, NC_PATH_NONCE_LEN) == 0) {
         c->peer_addr = c->path_addr;
         c->path_addr.len = 0;
         c->path_pending = 0;
@@ -1768,6 +1892,12 @@ netchan_accept(struct netchan_conn *c)
 {
     if (!c->server) return NETCHAN_ERR;
     if (c->state != NETCHAN_STATE_CONNECTING) return NETCHAN_ERR;
+    /* Mint the migration secret once, before the first accept goes out, and
+     * reuse it for any accept retransmit (H-004). */
+    if (!c->migrate_key_set) {
+        nc_random_bytes(c->migrate_key, NC_MIGRATE_KEY_LEN);
+        c->migrate_key_set = 1;
+    }
     ctrl_connect_accept(c);
     c->state = NETCHAN_STATE_CONNECTED;
     ev_push(c, NETCHAN_EV_CONNECTED, NULL);

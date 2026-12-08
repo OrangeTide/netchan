@@ -157,3 +157,17 @@ words were identical (`NONCE HALVED`). Fixed: a per-call counter and splitmix64
 finalizer stop the repetition, `survived`. This proves the fallback no longer
 repeats; it does not and cannot prove the output is cryptographic, which is why
 an unguessable id needs the nc_crypto decorator.
+
+## h_core_migratekey.c  (core H-004, keyed migration gate)
+
+```
+cc -g -fsanitize=address,undefined -iquote src -I src \
+    HARDEN/harness/h_core_migratekey.c -o h_core_migratekey
+./h_core_migratekey
+```
+
+With a migration secret set and a challenge in flight to candidate B, feeds two
+PATH_RESPONSEs: the raw nonce echoed back (what a conn_id holder can produce) and
+SipHash(migrate_key, nonce) (the keyed proof). Open: the raw echo migrated the
+session (`raw-nonce echo migrated the session`). Fixed: only the keyed proof
+migrates, `survived`. See HARDEN/DESIGN-migration-key.md.
