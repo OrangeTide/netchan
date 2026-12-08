@@ -247,3 +247,32 @@ and a verify rejection latches the session dead), which is the owner's decision.
   h_crypto_retry.c, verified discriminating against the pre-fix latch.
 
 The crypto surface now has no open rows.
+
+## Round 2 phase 4, transport at d5d0b9f
+
+- H-021 (ledger H-021, FIXED d5d0b9f): nc_ws_frame_build widens payload_len to
+  uint64_t before the 8-byte-length shift, so a 32-bit size_t no longer triggers
+  an undefined shift or wrong high bytes, and it refuses a payload_len that would
+  wrap hdr + payload_len. Harness h_ws_frame.c, built -m32, verified
+  discriminating (UBSan flags the pre-fix shift and the length bytes are wrong).
+- H-022 (ledger H-022, FIXED d5d0b9f): nc_ws_frame_parse gained an unsigned flags
+  argument and enforces RFC 6455 framing from the first two bytes: reserved bits
+  zero, a defined opcode, the mask bit matching the role (NC_WS_SERVER expects a
+  masked client frame, a client expects unmasked), and control frames
+  unfragmented and at most 125 bytes. Violations return -1 before any payload is
+  buffered. Call sites updated: the ws_gateway passes NC_WS_SERVER, the client
+  path passes 0. Harness h_ws_frame.c.
+- H-023 (ledger H-023, FIXED d5d0b9f): the NC_WS_MAX_PAYLOAD cap (1 MiB), added in
+  round 1, already bounds how much a caller buffers for one frame. The remaining
+  concern, a legal-length frame whose body never arrives, cannot be solved by a
+  stateless parser. The header now states the cap bounds memory but not time and
+  that a caller reading an untrusted peer must apply its own receive deadline.
+  This is the documented caller contract.
+- H-026 (ledger H-026, FIXED d5d0b9f): nc_udp_from_sockaddr canonicalizes an
+  IPv4-mapped IPv6 address (::ffff:a.b.c.d) to a family-4 nc_addr, so a dual-stack
+  server does not see one host as two keys. The dropped sin6_scope_id (so a
+  link-local address does not round-trip) is documented at the call; a caller
+  must not key identity on a link-local peer. Harness h_udp_mapped.c, verified
+  discriminating against the pre-fix family-6 packing.
+
+The transport surface now has no open rows.

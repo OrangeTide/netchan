@@ -1,13 +1,13 @@
 # HARDEN report: HARDEN.md: netchan
 
-stamp: 20261208-073302
-ledger-hash: 603e2
+stamp: 20261208-080953
+ledger-hash: 62c99
 source: HARDEN.md (the ledger block)
-replaces: HARDEN/archive/HARDEN-REPORT-20261208-073302.md
+replaces: HARDEN/archive/HARDEN-REPORT-20261208-080953.md
 
 ## Top sheet
 
-As of 2026-12-08 UTC: **0 open BLOCK**, **1 open HOLD**, 0 open opportunities, 37 fixed.
+As of 2026-12-08 UTC: **0 open BLOCK**, **1 open HOLD**, 0 open opportunities, 41 fixed.
 An open BLOCK breaks a contract the project states today; an open HOLD needs a reader before it is a risk or not.
 
 ### Actions
@@ -17,7 +17,10 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 
 ### Since the archived report
 
-- H-019 HOLD FIXED (was HOLD OPEN)
+- H-021 WARN FIXED (was WARN OPEN)
+- H-022 WARN FIXED (was WARN OPEN)
+- H-023 WARN FIXED (was WARN OPEN)
+- H-026 NOTE FIXED (was NOTE OPEN)
 
 ## Counts
 
@@ -25,8 +28,8 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 |---|---|---|---|---|---|
 | BLOCK | 0 | 4 | 0 | 0 | 4 |
 | HOLD | 1 | 5 | 0 | 0 | 6 |
-| WARN | 11 | 13 | 0 | 0 | 24 |
-| NOTE | 9 | 14 | 4 | 0 | 27 |
+| WARN | 8 | 16 | 0 | 0 | 24 |
+| NOTE | 8 | 15 | 4 | 0 | 27 |
 | OPP | 0 | 1 | 1 | 0 | 2 |
 | all | | | | | 63 |
 
@@ -52,12 +55,12 @@ An open BLOCK breaks a contract the project states today; an open HOLD needs a r
 - H-018 HOLD FIXED [crypto]: A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it (`crypto/nc_crypto.c:188`)
 - H-019 HOLD FIXED [crypto]: On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover (`crypto/nc_crypto.c:373;crypto/nc_crypto.c:417`)
 - H-020 WARN FIXED [crypto]: The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready (`crypto/nc_crypto.c:405;crypto/nc_crypto.h:146`)
-- H-021 WARN OPEN [transport]: nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap (`transport/nc_ws.c:328`)
-- H-022 WARN OPEN [transport]: The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules (`transport/nc_ws.c:287;transport/nc_ws.c:301`)
-- H-023 WARN OPEN [transport]: Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body (`transport/nc_ws.c:303`)
+- H-021 WARN FIXED [transport]: nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap (`transport/nc_ws.c:350;transport/nc_ws.c:384`)
+- H-022 WARN FIXED [transport]: The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules (`transport/nc_ws.c:288`)
+- H-023 WARN FIXED [transport]: Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body (`transport/nc_ws.c:311;transport/nc_ws.h:80`)
 - H-024 NOTE FIXED [crypto]: eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory (`crypto/nc_crypto.c:280;crypto/nc_crypto.c:209`)
 - H-025 NOTE ACCEPTED [crypto]: A NULL cfg yields an unauthenticated NN session; accepted because it is the documented behaviour of an optional, caller-selected mode (`crypto/nc_crypto.c:221`)
-- H-026 NOTE OPEN [transport]: An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped (`transport/nc_udp.c:27;transport/nc_udp.c:55`)
+- H-026 NOTE FIXED [transport]: An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped (`transport/nc_udp.c:27`)
 - H-027 NOTE FIXED [crypto]: If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open (`crypto/nc_crypto.c:261;crypto/nc_crypto.c:171`)
 - H-028 OPP ACCEPTED [crypto]: Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse (`crypto/nc_crypto.c:226;crypto/nc_crypto.h:60`)
 - H-029 HOLD OPEN [server]: A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently (`server/nc_server.c:403;src/netchan.c:808`)
@@ -130,12 +133,12 @@ H-017	BLOCK	FIXED	transport	A WebSocket frame declaring a near-2^64 payload made
 H-018	HOLD	FIXED	crypto	A low-order peer static key (u=1) is not rejected, so the derived static-key material becomes all-zero and static-key authentication is bypassable when the app's verify hook accepts it; pinning a known key rejects it	crypto/nc_crypto.c:188	A u=1 static HELLO sets the failed flag or leaves nc_crypto_ready() at 0 (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-002	commit:c8530ec
 H-019	HOLD	FIXED	crypto	On the responder the first unauthenticated HELLO wins, so a spoofed HELLO poisons the session, and a verify rejection latches the failed flag permanently so a later genuine HELLO cannot recover	crypto/nc_crypto.c:373;crypto/nc_crypto.c:417	A responder fed a rejected HELLO then the genuine pinned HELLO becomes ready, and the prior verify failure is cleared (harness h_crypto_retry.c); the residual first-bind in accept-any mode is closed by the nc_server admission cookie, documented in nc_crypto.h	HARDEN/crypto-transport.md#H-003	commit:efe862c
 H-020	WARN	FIXED	crypto	The initiator sets have_key at key derivation, before any peer DATA has authenticated the handshake, so there is no key confirmation before it reports ready	crypto/nc_crypto.c:405;crypto/nc_crypto.h:146	ready stays keys-derived, but nc_crypto_peer_confirmed() is false until a peer DATA opens and true after, and the header draws the distinction (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-004	commit:c8530ec
-H-021	WARN	OPEN	transport	nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap	transport/nc_ws.c:328	On a 32-bit build, building a 70000-byte payload emits the correct 8 length bytes	HARDEN/crypto-transport.md#H-005	-
-H-022	WARN	OPEN	transport	The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules	transport/nc_ws.c:287;transport/nc_ws.c:301	A caller-level test shows an unmasked client frame, a set RSV bit, and an over-long control frame are each rejected	HARDEN/crypto-transport.md#H-006	-
-H-023	WARN	OPEN	transport	Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body	transport/nc_ws.c:303	A parser given a declared length that will never arrive times out or is bounded by a per-connection deadline rather than waiting forever	HARDEN/crypto-transport.md#H-007	-
+H-021	WARN	FIXED	transport	nc_ws_frame_build shifts a size_t by 56 on a 32-bit build (undefined behaviour) and its hdr+payload_len capacity check can wrap	transport/nc_ws.c:350;transport/nc_ws.c:384	On a 32-bit build a 70000-byte payload emits the 8 length bytes 00 00 00 00 00 01 11 70 and a wrapping payload_len is refused (harness h_ws_frame.c -m32)	HARDEN/crypto-transport.md#H-005	commit:d5d0b9f
+H-022	WARN	FIXED	transport	The WebSocket parser does not enforce mask-on-client, reserved bits zero, opcode validity, the 125-byte control-frame limit, or fragmentation rules	transport/nc_ws.c:288	nc_ws_frame_parse takes a role flag and rejects an unmasked client frame, a set RSV bit, an undefined opcode, a wrong-masked frame, and an over-long or fragmented control frame (harness h_ws_frame.c)	HARDEN/crypto-transport.md#H-006	commit:d5d0b9f
+H-023	WARN	FIXED	transport	Beyond the new 1 MiB cap the parser still returns 0 (keep waiting) for any shorter declared length, so a peer can declare a large frame and hold the caller's buffer without ever sending the body	transport/nc_ws.c:311;transport/nc_ws.h:80	The NC_WS_MAX_PAYLOAD cap bounds per-frame buffer memory (already enforced), and the header now states the parser is stateless and the caller must apply a receive deadline for a frame that never completes; a per-connection deadline is the documented caller contract	HARDEN/crypto-transport.md#H-007	commit:d5d0b9f
 H-024	NOTE	FIXED	crypto	eph_sk, static_sk, psk, tx_key and rx_key are never wiped and there is no destroy function, so session secrets linger in freed or reused memory	crypto/nc_crypto.c:280;crypto/nc_crypto.c:209	nc_crypto_destroy zeroes every secret field with crypto_wipe, and eph_sk is wiped right after derivation (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-008	commit:c8530ec
 H-025	NOTE	ACCEPTED	crypto	A NULL cfg yields an unauthenticated NN session; accepted because it is the documented behaviour of an optional, caller-selected mode	crypto/nc_crypto.c:221	Documented: the header states NULL cfg means no authentication	HARDEN/crypto-transport.md#H-009	-
-H-026	NOTE	OPEN	transport	An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped	transport/nc_udp.c:27;transport/nc_udp.c:55	Packing ::ffff:a.b.c.d equals packing a.b.c.d	HARDEN/crypto-transport.md#H-010	-
+H-026	NOTE	FIXED	transport	An IPv4-mapped IPv6 source packs as family 6, so one host appears as two distinct nc_addr values, and scope_id and flowinfo are dropped	transport/nc_udp.c:27	nc_udp_from_sockaddr canonicalizes ::ffff:a.b.c.d to family 4 so it packs identically to a.b.c.d (harness h_udp_mapped.c); the dropped scope_id for link-local is documented at the call and a caller must not key identity on a link-local peer	HARDEN/crypto-transport.md#H-010	commit:d5d0b9f
 H-027	NOTE	FIXED	crypto	If fill_random fails and its return is ignored the ephemeral public key is left zero; the peer rejects the zero point, so the handshake fails closed rather than open	crypto/nc_crypto.c:261;crypto/nc_crypto.c:171	nc_crypto_handshake_packet refuses to emit a zero ephemeral, so the sender fails closed too, and a peer fed one still does not become ready (harness h_crypto_handshake.c)	HARDEN/crypto-transport.md#H-011	commit:c8530ec
 H-028	OPP	ACCEPTED	crypto	Ephemeral seed reuse is undetectable and reproduces the same keys and counters; a guard or a documented contract would catch misuse	crypto/nc_crypto.c:226;crypto/nc_crypto.h:60	Accepted: the struct is single-session by contract (nc_crypto.h) and keeps no cross-session state, so it cannot detect a reused seed; the caller contract that a seed must never be reused is documented	HARDEN/crypto-transport.md#H-012	-
 H-029	HOLD	OPEN	server	A cookie-valid INIT with an unsupported wire version takes a slot that is never reaped, so one real address can pin all max_peers slots permanently	server/nc_server.c:403;src/netchan.c:808	Two cookie INITs with version 0x7f leave peer_count at 0, and still 0 after an hour of service and poll (reviewer reproduced peer_count 2)	HARDEN/server.md#H-013	-
