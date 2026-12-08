@@ -128,19 +128,6 @@ rd32(const uint8_t *p)
  * Time helper
  ****************************************************************/
 
-static uint32_t
-nc_now_ms(void)
-{
-#ifdef _WIN32
-    return (uint32_t)GetTickCount64();
-#else
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-#endif
-}
-
 /*
  * Milliseconds elapsed from a past timestamp to now. Every stamp and every
  * comparison now reads the one clock the caller supplies through

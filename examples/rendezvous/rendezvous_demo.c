@@ -360,7 +360,7 @@ peer_drain(struct peer *p)
                     == NC_NAT_OK) {
                 printf("%s: STUN says my address is ", p->name);
                 {
-                    uint32_t ip; uint16_t port;
+                    uint32_t ip = 0; uint16_t port = 0;
                     nc_addr_get_ipv4(&p->self, &ip, &port);
                     printf("%u.%u.%u.%u:%u\n", (ip >> 24) & 0xff,
                            (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff, port);
@@ -425,7 +425,7 @@ peer_events(struct peer *p)
         switch (ev.type) {
         case NETCHAN_EV_CONNECTED: {
             char hello[64];
-            uint32_t ip; uint16_t port;
+            uint32_t ip = 0; uint16_t port = 0;
             nc_addr_get_ipv4(&p->self, &ip, &port);
             p->send_ch = netchan_chan_open(p->conn, NETCHAN_RELIABLE,
                                            NETCHAN_DIR_SEND, "hello");
@@ -486,7 +486,7 @@ peer_tick(struct peer *p)
                 snprintf(p->code, sizeof(p->code), "%s", g_code);
                 p->have_code = 1;
                 if (nc_roomcode_decode(p->code, &host_addr) == NC_NAT_OK) {
-                    uint32_t ip; uint16_t port;
+                    uint32_t ip = 0; uint16_t port = 0;
                     nc_addr_get_ipv4(&host_addr, &ip, &port);
                     printf("%s: decoded room code to %u.%u.%u.%u:%u\n", p->name,
                            (ip >> 24) & 0xff, (ip >> 16) & 0xff,
