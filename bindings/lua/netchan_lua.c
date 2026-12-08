@@ -718,6 +718,90 @@ l_addr_text(lua_State *L)
     return 2;
 }
 
+/* ---- NAT helpers: STUN and the room code ---- */
+
+/* stun_build_request(txn): the binding request carrying the 12-byte
+ * transaction id in txn, returned as a string. */
+static int
+l_stun_build_request(lua_State *L)
+{
+    size_t txnlen;
+    const char *txn = luaL_checklstring(L, 1, &txnlen);
+    uint8_t out[NCB_STUN_REQUEST_LEN];
+    long n;
+
+    if (txnlen != NCB_STUN_TXN_LEN)
+        return luaL_error(L, "netchan: transaction id must be %d bytes",
+                          NCB_STUN_TXN_LEN);
+    n = ncb_stun_build_request(out, sizeof(out), (const uint8_t *)txn);
+    if (n < 0)
+        return luaL_error(L, "netchan: could not build a STUN request");
+    lua_pushlstring(L, (const char *)out, (size_t)n);
+    return 1;
+}
+
+/* stun_parse_response(pkt, txn): the public address the reply names, or nil
+ * when it does not match txn or carries no IPv4 address. */
+static int
+l_stun_parse_response(lua_State *L)
+{
+    size_t pktlen, txnlen;
+    const char *pkt = luaL_checklstring(L, 1, &pktlen);
+    const char *txn = luaL_checklstring(L, 2, &txnlen);
+    ncb_addr *a;
+
+    if (txnlen != NCB_STUN_TXN_LEN)
+        return luaL_error(L, "netchan: transaction id must be %d bytes",
+                          NCB_STUN_TXN_LEN);
+    a = ncb_addr_new();
+    if (!a)
+        return luaL_error(L, "netchan: out of memory");
+    if (ncb_stun_parse_response(pkt, pktlen, (const uint8_t *)txn, a)
+            != NCB_OK) {
+        ncb_addr_free(a);
+        lua_pushnil(L);
+        return 1;
+    }
+    wrap_addr(L, a);
+    return 1;
+}
+
+/* roomcode_encode(addr): the dashed room code string, or nil if addr is not
+ * an IPv4 address. */
+static int
+l_roomcode_encode(lua_State *L)
+{
+    struct addr_ud *au = check_addr(L, 1);
+    char out[NCB_ROOMCODE_BUFSIZE];
+    long n;
+
+    n = ncb_roomcode_encode(out, sizeof(out), au->a);
+    if (n < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, out, (size_t)n);
+    return 1;
+}
+
+/* roomcode_decode(code): the address it names, or nil on a bad code. */
+static int
+l_roomcode_decode(lua_State *L)
+{
+    const char *code = luaL_checkstring(L, 1);
+    ncb_addr *a = ncb_addr_new();
+
+    if (!a)
+        return luaL_error(L, "netchan: out of memory");
+    if (ncb_roomcode_decode(code, a) != NCB_OK) {
+        ncb_addr_free(a);
+        lua_pushnil(L);
+        return 1;
+    }
+    wrap_addr(L, a);
+    return 1;
+}
+
 static int
 l_cfg(lua_State *L)
 {
@@ -2864,6 +2948,10 @@ static const luaL_Reg module_funcs[] = {
     { "frame", l_frame },
     { "framer", l_framer },
     { "values", l_values },
+    { "stun_build_request", l_stun_build_request },
+    { "stun_parse_response", l_stun_parse_response },
+    { "roomcode_encode", l_roomcode_encode },
+    { "roomcode_decode", l_roomcode_decode },
     { NULL, NULL },
 };
 

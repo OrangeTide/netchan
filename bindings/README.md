@@ -31,8 +31,10 @@ The full surface of `netchan_bind.h`: the protocol core (connections,
 channels, events, statistics, explicit memory sizing, configuration, and
 addresses built from a host and port), the encrypted transport (`nc_crypto`),
 service discovery
-(`nc_beacon`), the key and password files (`keystore`), and the login
-conversation (`nc_auth`, both sides, including forms and stream framing).
+(`nc_beacon`), the key and password files (`keystore`), the login
+conversation (`nc_auth`, both sides, including forms and stream framing), and
+the NAT helpers (`nc_nat`: a STUN binding request and reply, and the room
+code codec).
 
 The application still owns its socket. The core API takes datagrams in
 through `feed` and hands them out through `send_next`, exactly as it does

@@ -163,6 +163,13 @@ const
   NC_AUTH_IA_DENIED = 2;
   NC_AUTH_IA_WAIT   = 3;
 
+  { NAT helpers (nc_nat.h via the shim) }
+  NCB_STUN_REQUEST_LEN = 20;
+  NCB_STUN_TXN_LEN     = 12;
+  NCB_STUN_RESP_MAX    = 576;
+  NCB_ROOMCODE_STRLEN  = 14;
+  NCB_ROOMCODE_BUFSIZE = 15;
+
 { ---- Callback types ---- }
 
 type
@@ -405,6 +412,13 @@ procedure ncb_framer_free(f: TNcbFramer); cdecl; external NETCHAN_C_LIB name 'nc
 function ncb_framer_push(f: TNcbFramer; bytes: Pointer; n: csize_t): cint; cdecl; external NETCHAN_C_LIB name 'ncb_framer_push';
 function ncb_framer_next(f: TNcbFramer; out_: Pointer; cap: csize_t): clong; cdecl; external NETCHAN_C_LIB name 'ncb_framer_next';
 
+{ ---- NAT helpers: STUN and the room code ---- }
+
+function ncb_stun_build_request(out_: Pointer; outlen: csize_t; txn: PByte): clong; cdecl; external NETCHAN_C_LIB name 'ncb_stun_build_request';
+function ncb_stun_parse_response(pkt: Pointer; len: csize_t; txn: PByte; out_: TNcbAddr): cint; cdecl; external NETCHAN_C_LIB name 'ncb_stun_parse_response';
+function ncb_roomcode_encode(out_: PAnsiChar; outlen: csize_t; addr: TNcbAddr): clong; cdecl; external NETCHAN_C_LIB name 'ncb_roomcode_encode';
+function ncb_roomcode_decode(code: PAnsiChar; out_: TNcbAddr): cint; cdecl; external NETCHAN_C_LIB name 'ncb_roomcode_decode';
+
 { ---- Helpers: addresses ---- }
 
 { Fill a from a host name or literal address. Returns NCB_OK or NCB_ERR. }
@@ -453,6 +467,12 @@ function NcbFrame(const msg: RawByteString): RawByteString;
 { Take the next whole framed message into msg. Returns its length, 0 when
   more bytes are needed, or NC_AUTH_ERR. }
 function NcbFramerNext(f: TNcbFramer; var msg: RawByteString): clong;
+
+{ ---- Helpers: NAT ---- }
+
+{ Encode addr as a dashed room code. Returns an empty string if addr is not
+  an IPv4 address. }
+function NcbRoomcodeEncode(addr: TNcbAddr): string;
 
 implementation
 
@@ -610,6 +630,18 @@ begin
     Move(buf[0], msg[1], n);
   end;
   NcbFramerNext := n;
+end;
+
+function NcbRoomcodeEncode(addr: TNcbAddr): string;
+var
+  buf: array[0..NCB_ROOMCODE_BUFSIZE - 1] of AnsiChar;
+  n: clong;
+begin
+  n := ncb_roomcode_encode(@buf[0], csize_t(SizeOf(buf)), addr);
+  if n <= 0 then
+    NcbRoomcodeEncode := ''
+  else
+    NcbRoomcodeEncode := string(PAnsiChar(@buf[0]));
 end;
 
 end.

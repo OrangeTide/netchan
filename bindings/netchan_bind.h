@@ -429,4 +429,43 @@ int         ncb_framer_push(ncb_framer *f, const void *bytes, size_t n);
  * when more bytes are needed, or NCB_ERR when it does not fit in out. */
 long ncb_framer_next(ncb_framer *f, void *out, size_t cap);
 
+/****************************************************************
+ * NAT helpers -- learning a public address and naming it
+ *
+ * STUN builds one request and parses one reply; the room code is a pure
+ * codec. Neither opens a socket or runs a timer. Addresses move through the
+ * same opaque ncb_addr the rest of the surface uses. These sit on nc_nat.h.
+ ****************************************************************/
+
+/* Buffer sizes a caller needs, mirrored from nc_nat.h so a binding need not
+ * include that header. */
+#define NCB_STUN_REQUEST_LEN   20
+#define NCB_STUN_TXN_LEN       12
+#define NCB_STUN_RESP_MAX     576
+#define NCB_ROOMCODE_STRLEN    14
+#define NCB_ROOMCODE_BUFSIZE   15
+
+/** Build a STUN binding request into out (outlen bytes) carrying the 12-byte
+ * transaction id in txn. Returns its length, or NCB_ERR if it does not fit.
+ * The caller fills txn with unpredictable bytes and keeps them to match the
+ * reply. */
+long ncb_stun_build_request(void *out, size_t outlen, const uint8_t *txn);
+
+/** Parse a datagram as the reply to the request built with txn. On a matching
+ * binding success that names an IPv4 address, fills out and returns NCB_OK.
+ * Returns NCB_ERR for anything else (a short, wrong, mismatched, or IPv6-only
+ * reply); out is then untouched. */
+int  ncb_stun_parse_response(const void *pkt, size_t len, const uint8_t *txn,
+                             ncb_addr *out);
+
+/** Encode an IPv4 address as a dashed room code into out (outlen bytes, at
+ * least NCB_ROOMCODE_BUFSIZE). Returns the string length, or NCB_ERR if out is
+ * too small or addr is not IPv4. */
+long ncb_roomcode_encode(char *out, size_t outlen, const ncb_addr *addr);
+
+/** Decode a room code into out. Accepts it with or without dashes, in any
+ * case, with O/I/L read as 0/1/1. Returns NCB_OK, or NCB_ERR on a wrong
+ * length, a stray character, or a failed check digit; out is then untouched. */
+int  ncb_roomcode_decode(const char *code, ncb_addr *out);
+
 #endif /* NETCHAN_BIND_H */

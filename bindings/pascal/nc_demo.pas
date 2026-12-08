@@ -340,6 +340,41 @@ begin
   if c <> nil then ncb_close(c);
 end;
 
+{ ---- 6. NAT helpers: a STUN request and a room code round trip ---- }
+
+procedure NatDemo;
+var
+  addr, decoded: TNcbAddr;
+  code, again: string;
+  req: array[0..NCB_STUN_RESP_MAX - 1] of cuint8;
+  txn: array[0..NCB_STUN_TXN_LEN - 1] of cuint8;
+  i: longint;
+  n: clong;
+begin
+  writeln('6. nat: build a STUN request, round trip a room code');
+
+  { A binding request is exactly NCB_STUN_REQUEST_LEN bytes. The transaction
+    id would be random in real use; a fixed one is fine for a length check. }
+  for i := 0 to NCB_STUN_TXN_LEN - 1 do
+    txn[i] := i + 1;
+  n := ncb_stun_build_request(@req[0], csize_t(SizeOf(req)), @txn[0]);
+  Check(n = NCB_STUN_REQUEST_LEN, 'STUN request is the fixed length');
+
+  { Encode an IPv4 address as a room code, decode it, and encode again. The
+    two codes agree when the address survived the round trip. }
+  addr := MakeAddr(25565);
+  decoded := ncb_addr_new;
+  code := NcbRoomcodeEncode(addr);
+  Check(Length(code) = NCB_ROOMCODE_STRLEN, 'room code has the dashed length');
+  Check(ncb_roomcode_decode(PAnsiChar(AnsiString(code)), decoded) = NCB_OK,
+        'room code decodes back');
+  again := NcbRoomcodeEncode(decoded);
+  Check((again <> '') and (again = code), 'the address survived the round trip');
+
+  ncb_addr_free(addr);
+  ncb_addr_free(decoded);
+end;
+
 { ---- Main ---- }
 
 begin
@@ -354,11 +389,12 @@ begin
   BeaconDemo;
   AuthDemo;
   SizingDemo;
+  NatDemo;
 
   writeln;
   if failures > 0 then begin
     writeln(failures, ' check(s) failed');
     Halt(1);
   end;
-  writeln('ok: core, crypto, beacon, auth and sizing checks passed');
+  writeln('ok: core, crypto, beacon, auth, sizing and nat checks passed');
 end.

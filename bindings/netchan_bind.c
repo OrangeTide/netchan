@@ -17,6 +17,7 @@
 #include "nc_beacon.h"
 #include "nc_auth.h"
 #include "keystore.h"
+#include "nc_nat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1697,4 +1698,39 @@ ncb_framer_next(ncb_framer *f, void *out, size_t cap)
         return NCB_ERR;
     memcpy(out, msg, (size_t)len);
     return len;
+}
+
+/****************************************************************
+ * NAT helpers -- STUN binding and the room code
+ ****************************************************************/
+
+long
+ncb_stun_build_request(void *out, size_t outlen, const uint8_t *txn)
+{
+    return nc_stun_build_request(out, outlen, txn);
+}
+
+int
+ncb_stun_parse_response(const void *pkt, size_t len, const uint8_t *txn,
+                        ncb_addr *out)
+{
+    if (!out)
+        return NCB_ERR;
+    return nc_stun_parse_response(pkt, len, txn, &out->a);
+}
+
+long
+ncb_roomcode_encode(char *out, size_t outlen, const ncb_addr *addr)
+{
+    if (!addr)
+        return NCB_ERR;
+    return nc_roomcode_encode(out, outlen, &addr->a);
+}
+
+int
+ncb_roomcode_decode(const char *code, ncb_addr *out)
+{
+    if (!out)
+        return NCB_ERR;
+    return nc_roomcode_decode(code, &out->a);
 }

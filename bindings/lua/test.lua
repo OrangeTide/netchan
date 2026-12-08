@@ -144,6 +144,27 @@ section("sizing", function()
 end)
 
 ---------------------------------------------------------------------------
+-- 1c. NAT helpers: a STUN request and a room code round trip
+---------------------------------------------------------------------------
+
+section("nat", function()
+    local txn = string.rep("\3", 12)
+    local req = nc.stun_build_request(txn)
+    check(#req == 20, "STUN request is the fixed length")
+
+    local addr = nc.addr("127.0.0.1", 25565)
+    local code = nc.roomcode_encode(addr)
+    check(type(code) == "string" and #code == 14,
+          "room code has the dashed length")
+    local decoded = nc.roomcode_decode(code)
+    check(decoded ~= nil, "room code decodes back")
+    check(decoded ~= nil and nc.roomcode_encode(decoded) == code,
+          "the address survived the round trip")
+    check(nc.roomcode_decode("not-a-room-code!") == nil,
+          "a bad room code decodes to nil")
+end)
+
+---------------------------------------------------------------------------
 -- 2. Crypto: two roles, handshake, seal and open both ways
 ---------------------------------------------------------------------------
 
