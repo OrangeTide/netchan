@@ -8,6 +8,28 @@ Releases are SemVer and are tagged `vMAJOR.MINOR.PATCH`. The tag is the
 release: GitHub serves a source snapshot for it, which is what
 `tools/vendor.sh` fetches.
 
+## 0.13.1 - 2026-12-08
+
+A patch release that fixes the strict-c11 build and rounds out FreeBSD
+support. No API change and no wire change.
+
+### Fixed
+
+- The cc-only `Makefile.simple` build failed under `-std=c11` with only
+  `_POSIX_C_SOURCE` defined, because glibc hides `syscall(2)` behind
+  `_DEFAULT_SOURCE`. `src/netchan.c` now requests `_DEFAULT_SOURCE` itself
+  before any header, so the core builds under strict c11 regardless of the
+  build's flags. The main `GNUmakefile` was unaffected.
+
+### Added
+
+- `nc_random_id` now draws from `arc4random` on macOS and the BSDs, matching
+  the RNG wrappers in `nc_crypto`, `keystore`, and `nc_server`, instead of
+  depending on `/dev/urandom` being mounted.
+- `tools/freebsd-vm.sh`, which builds and runs the test suite on FreeBSD in a
+  local qemu VM, so FreeBSD coverage does not depend on CI. Validated on
+  FreeBSD 14.5: the cc-only build and the full `gmake run-tests` both pass.
+
 ## 0.13.0 - 2026-12-08
 
 A preview release on the way to 1.0.0. Three strands landed since 0.12.0: the
